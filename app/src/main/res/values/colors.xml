@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_dark">#0B0B0F</color>
+    <color name="bg_sidebar">#13141C</color>
+    <color name="bg_card">#1A1C26</color>
+    <color name="bg_card_focused">#2A1A1A</color>
+    <color name="gold_primary">#F5B82E</color>
+    <color name="gold_dark">#C78A12</color>
+    <color name="red_accent">#D91E2A</color>
+    <color name="text_white">#FFFFFF</color>
+    <color name="text_muted">#A4A8B8</color>
+    <color name="stroke_subtle">#2B2E3E</color>
+</resources>

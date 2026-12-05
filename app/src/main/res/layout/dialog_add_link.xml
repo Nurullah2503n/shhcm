@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="20dp">
+
+    <RadioGroup
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="12dp"
+        android:orientation="horizontal">
+
+        <RadioButton
+            android:id="@+id/rbM3u8Playlist"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="M3U / M3U8 Listesi"
+            android:textColor="@color/text_white" />
+
+        <RadioButton
+            android:id="@+id/rbSingleStream"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:text="Tekil Stream URL"
+            android:textColor="@color/text_white" />
+    </RadioGroup>
+
+    <EditText
+        android:id="@+id/etSourceName"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/bg_focusable_item"
+        android:hint="Liste veya Kanal Adı (Örn: Spor Listem)"
+        android:paddingHorizontal="12dp"
+        android:singleLine="true"
+        android:textColor="@color/text_white"
+        android:textColorHint="@color/text_muted" />
+
+    <EditText
+        android:id="@+id/etSourceUrl"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/bg_focusable_item"
+        android:hint="https://ornek.com/liste.m3u8"
+        android:inputType="textUri"
+        android:paddingHorizontal="12dp"
+        android:singleLine="true"
+        android:textColor="@color/text_white"
+        android:textColorHint="@color/text_muted" />
+
+    <EditText
+        android:id="@+id/etSourceCategory"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:background="@drawable/bg_focusable_item"
+        android:hint="Kategori (Örn: Özel Kanallar)"
+        android:paddingHorizontal="12dp"
+        android:singleLine="true"
+        android:textColor="@color/text_white"
+        android:textColorHint="@color/text_muted" />
+
+</LinearLayout>

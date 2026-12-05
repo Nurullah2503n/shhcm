@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.SerkanHocamTV" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/gold_primary</item>
+        <item name="colorPrimaryVariant">@color/gold_dark</item>
+        <item name="colorSecondary">@color/red_accent</item>
+        <item name="android:windowBackground">@color/bg_dark</item>
+        <item name="android:textColor">@color/text_white</item>
+    </style>
+
+    <style name="Theme.SerkanHocamTV.Fullscreen" parent="Theme.SerkanHocamTV">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowContentOverlay">@null</item>
+    </style>
+
+    <style name="Theme.SerkanHocamTV.Dialog" parent="Theme.MaterialComponents.Dialog.Alert">
+        <item name="colorPrimary">@color/gold_primary</item>
+        <item name="android:windowBackground">@color/bg_sidebar</item>
+        <item name="android:textColor">@color/text_white</item>
+    </style>
+</resources>
