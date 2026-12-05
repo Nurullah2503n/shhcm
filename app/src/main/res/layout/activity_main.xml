@@ -64,7 +64,8 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:focusable="true" />
+            android:focusable="true"
+            android:focusableInTouchMode="true" />
     </LinearLayout>
 
     <!-- Right Content Area -->
@@ -120,7 +121,9 @@
             android:id="@+id/rvChannels"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:clipToPadding="false" />
+            android:clipToPadding="false"
+            android:focusable="true"
+            android:focusableInTouchMode="true" />
     </LinearLayout>
 
 </LinearLayout>

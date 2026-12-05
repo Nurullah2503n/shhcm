@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.serkanhocam.tv.databinding.ActivityPlayerBinding
 import com.serkanhocam.tv.network.StreamRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -42,6 +43,15 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_REFERER = "extra_referer"
         const val EXTRA_USER_AGENT = "extra_user_agent"
         const val EXTRA_WEB_RESOLVE = "extra_web_resolve"
+        const val EXTRA_CHANNEL_TITLES = "extra_channel_titles"
+        const val EXTRA_CHANNEL_URLS = "extra_channel_urls"
+        const val EXTRA_CHANNEL_CATEGORIES = "extra_channel_categories"
+        const val EXTRA_CHANNEL_REFERERS = "extra_channel_referers"
+        const val EXTRA_CHANNEL_USER_AGENTS = "extra_channel_user_agents"
+        const val EXTRA_CHANNEL_WEB_RESOLVE = "extra_channel_web_resolve"
+        const val EXTRA_CHANNEL_INDEX = "extra_channel_index"
+        const val EXTRA_IS_VOD = "extra_is_vod"
+        private const val SEEK_INCREMENT_MS = 10_000L
     }
 
     private lateinit var binding: ActivityPlayerBinding
@@ -50,55 +60,87 @@ class PlayerActivity : AppCompatActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var webTimeoutRunnable: Runnable? = null
     private var playerInitialized = false
+    private var resolveJob: Job? = null
+    private var channelTitles: ArrayList<String> = arrayListOf()
+    private var channelUrls: ArrayList<String> = arrayListOf()
+    private var channelCategories: ArrayList<String> = arrayListOf()
+    private var channelReferers: ArrayList<String> = arrayListOf()
+    private var channelUserAgents: ArrayList<String> = arrayListOf()
+    private var channelWebResolve: BooleanArray = booleanArrayOf()
+    private var currentChannelIndex: Int = 0
+    private var isVodContent: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        val title = intent.getStringExtra(EXTRA_TITLE) ?: "Serkan Hocam TV"
-        val rawUrl = intent.getStringExtra(EXTRA_URL).orEmpty()
-        val category = intent.getStringExtra(EXTRA_CATEGORY) ?: "Canlı Yayın"
-        val referer = intent.getStringExtra(EXTRA_REFERER)
-        val userAgent = intent.getStringExtra(EXTRA_USER_AGENT) ?: StreamRepository.DEFAULT_USER_AGENT
+        channelTitles = intent.getStringArrayListExtra(EXTRA_CHANNEL_TITLES) ?: arrayListOf()
+        channelUrls = intent.getStringArrayListExtra(EXTRA_CHANNEL_URLS) ?: arrayListOf()
+        channelCategories = intent.getStringArrayListExtra(EXTRA_CHANNEL_CATEGORIES) ?: arrayListOf()
+        channelReferers = intent.getStringArrayListExtra(EXTRA_CHANNEL_REFERERS) ?: arrayListOf()
+        channelUserAgents = intent.getStringArrayListExtra(EXTRA_CHANNEL_USER_AGENTS) ?: arrayListOf()
+        channelWebResolve = intent.getBooleanArrayExtra(EXTRA_CHANNEL_WEB_RESOLVE) ?: booleanArrayOf()
+        currentChannelIndex = intent.getIntExtra(EXTRA_CHANNEL_INDEX, 0).coerceAtLeast(0)
+        isVodContent = intent.getBooleanExtra(EXTRA_IS_VOD, false)
 
-        binding.tvPlayerTitle.text = "$title  •  $category"
         binding.btnBackPlayer.setOnClickListener { finish() }
+        binding.playerView.setOnClickListener { binding.playerView.showController() }
+        startSelectedChannel()
+    }
 
+    private fun startSelectedChannel() {
+        resolveJob?.cancel()
+        cleanupWebView()
+        playerInitialized = false
+        player?.release()
+        player = null
+        binding.playerView.player = null
+
+        val fromList = channelUrls.isNotEmpty() && currentChannelIndex in channelUrls.indices
+        val title = if (fromList) channelTitles.getOrNull(currentChannelIndex).orEmpty()
+            else intent.getStringExtra(EXTRA_TITLE) ?: "Serkan Hocam TV"
+        val rawUrl = if (fromList) channelUrls[currentChannelIndex]
+            else intent.getStringExtra(EXTRA_URL).orEmpty()
+        val category = if (fromList) channelCategories.getOrNull(currentChannelIndex).orEmpty()
+            else intent.getStringExtra(EXTRA_CATEGORY) ?: "Canlı Yayın"
+        val referer = if (fromList) channelReferers.getOrNull(currentChannelIndex)?.ifBlank { null }
+            else intent.getStringExtra(EXTRA_REFERER)
+        val userAgent = if (fromList) channelUserAgents.getOrNull(currentChannelIndex)?.ifBlank { null }
+            else intent.getStringExtra(EXTRA_USER_AGENT)
+        val effectiveUserAgent = userAgent ?: StreamRepository.DEFAULT_USER_AGENT
+
+        binding.tvPlayerTitle.text = "${currentChannelIndex + 1}. $title  •  $category"
         if (rawUrl.isBlank()) {
             Toast.makeText(this, "Yayın adresi bulunamadı.", Toast.LENGTH_SHORT).show()
-            finish()
             return
         }
 
-        lifecycleScope.launch {
+        resolveJob = lifecycleScope.launch {
             binding.playerLoading.visibility = View.VISIBLE
             binding.tvResolvingHint.text = "Yayın türü ve akış adresi kontrol ediliyor..."
             binding.tvResolvingHint.visibility = View.VISIBLE
 
-            val resolved = resolveStreamUrl(rawUrl, referer, userAgent)
+            val resolved = resolveStreamUrl(rawUrl, referer, effectiveUserAgent)
             when (resolved.status) {
-                ResolveStatus.READY -> {
-                    initializeExoPlayer(
-                        streamUrl = resolved.url,
-                        mimeType = resolved.mimeType,
-                        referer = resolved.referer,
-                        userAgent = userAgent
-                    )
-                }
+                ResolveStatus.READY -> initializeExoPlayer(
+                    streamUrl = resolved.url,
+                    mimeType = resolved.mimeType,
+                    referer = resolved.referer,
+                    userAgent = effectiveUserAgent
+                )
                 ResolveStatus.NEEDS_WEBVIEW -> {
                     binding.tvResolvingHint.text = "Embed/JS oynatıcıdan yayın yakalanıyor..."
                     interceptStreamWithWebView(
                         pageUrl = resolved.url,
                         referer = resolved.referer,
-                        userAgent = userAgent,
+                        userAgent = effectiveUserAgent,
                         onStreamFound = { interceptedUrl ->
-                            val mime = detectMimeType(interceptedUrl, "")
                             initializeExoPlayer(
                                 streamUrl = interceptedUrl,
-                                mimeType = mime,
+                                mimeType = detectMimeType(interceptedUrl, ""),
                                 referer = resolved.url,
-                                userAgent = userAgent
+                                userAgent = effectiveUserAgent
                             )
                         },
                         onNotFound = {
@@ -109,13 +151,23 @@ class PlayerActivity : AppCompatActivity() {
                                     "Bağlantı video değil, web sayfası döndürüyor ve akış bulunamadı.",
                                     Toast.LENGTH_LONG
                                 ).show()
-                                finish()
                             }
                         }
                     )
                 }
             }
         }
+    }
+
+    private fun changeChannel(step: Int) {
+        if (isVodContent || channelUrls.isEmpty()) return
+        val next = currentChannelIndex + step
+        if (next !in channelUrls.indices) {
+            Toast.makeText(this, if (step > 0) "Son kanal" else "İlk kanal", Toast.LENGTH_SHORT).show()
+            return
+        }
+        currentChannelIndex = next
+        startSelectedChannel()
     }
 
     private enum class ResolveStatus {
@@ -374,15 +426,80 @@ class PlayerActivity : AppCompatActivity() {
         exoPlayer.prepare()
     }
 
+    private fun seekVodBy(deltaMs: Long) {
+        val activePlayer = player ?: return
+        val target = (activePlayer.currentPosition + deltaMs).coerceAtLeast(0L)
+        val duration = activePlayer.duration
+        activePlayer.seekTo(if (duration != C.TIME_UNSET && duration >= 0L) target.coerceAtMost(duration) else target)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (!isVodContent) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_UP -> {
+                        changeChannel(-1)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        changeChannel(1)
+                        return true
+                    }
+                }
+            } else {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        seekVodBy(-SEEK_INCREMENT_MS)
+                        binding.playerView.showController()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        seekVodBy(SEEK_INCREMENT_MS)
+                        binding.playerView.showController()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
             finish()
             return true
         }
-        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
-            player?.let { p ->
-                if (p.isPlaying) p.pause() else p.play()
+
+        // Live TV: only channel keys / vertical D-pad change channels.
+        // VOD: horizontal D-pad and media seek keys only move the playhead.
+        if (!isVodContent) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_UP -> {
+                    changeChannel(-1)
+                    return true
+                }
+                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    changeChannel(1)
+                    return true
+                }
             }
+        } else {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    seekVodBy(-SEEK_INCREMENT_MS)
+                    binding.playerView.showController()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    seekVodBy(SEEK_INCREMENT_MS)
+                    binding.playerView.showController()
+                    return true
+                }
+            }
+        }
+
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+            player?.let { p -> if (p.isPlaying) p.pause() else p.play() }
             binding.playerView.showController()
             return true
         }
@@ -395,6 +512,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        resolveJob?.cancel()
         cleanupWebView()
         player?.release()
         player = null

@@ -18,6 +18,10 @@ class ChannelAdapter(
         notifyDataSetChanged()
     }
 
+    fun currentItems(): List<ChannelItem> = items
+
+    fun indexOf(channel: ChannelItem): Int = items.indexOfFirst { it.id == channel.id }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ChannelViewHolder {
         val binding = ItemChannelBinding.inflate(LayoutInflater.from(parent.context), parent, false)
         return ChannelViewHolder(binding)
@@ -43,8 +47,13 @@ class ChannelAdapter(
                 else -> "STREAM • EXO"
             }
 
+            binding.root.isFocusable = true
+            binding.root.isFocusableInTouchMode = true
             binding.root.setOnClickListener {
                 onChannelClick(item)
+            }
+            binding.root.setOnFocusChangeListener { view, hasFocus ->
+                view.isSelected = hasFocus
             }
         }
     }

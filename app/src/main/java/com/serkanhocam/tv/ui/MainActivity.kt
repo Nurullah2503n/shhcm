@@ -136,6 +136,13 @@ class MainActivity : AppCompatActivity() {
 
         channelAdapter.submitList(filtered)
         binding.tvStatus.text = "Yayınlar (${filtered.size})"
+        if (filtered.isNotEmpty()) {
+            binding.rvChannels.post {
+                if (!binding.rvChannels.hasFocus()) {
+                    binding.rvChannels.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                }
+            }
+        }
     }
 
     private fun showAddUrlDialog() {
@@ -181,6 +188,21 @@ class MainActivity : AppCompatActivity() {
             putExtra(PlayerActivity.EXTRA_REFERER, channel.referer)
             putExtra(PlayerActivity.EXTRA_USER_AGENT, channel.userAgent)
             putExtra(PlayerActivity.EXTRA_WEB_RESOLVE, channel.requiresWebResolve)
+            val visibleChannels = channelAdapter.currentItems()
+            putStringArrayListExtra(PlayerActivity.EXTRA_CHANNEL_TITLES,
+                ArrayList(visibleChannels.map { it.title }))
+            putStringArrayListExtra(PlayerActivity.EXTRA_CHANNEL_URLS,
+                ArrayList(visibleChannels.map { it.streamUrl }))
+            putStringArrayListExtra(PlayerActivity.EXTRA_CHANNEL_CATEGORIES,
+                ArrayList(visibleChannels.map { it.category }))
+            putStringArrayListExtra(PlayerActivity.EXTRA_CHANNEL_REFERERS,
+                ArrayList(visibleChannels.map { it.referer.orEmpty() }))
+            putStringArrayListExtra(PlayerActivity.EXTRA_CHANNEL_USER_AGENTS,
+                ArrayList(visibleChannels.map { it.userAgent.orEmpty() }))
+            putExtra(PlayerActivity.EXTRA_CHANNEL_WEB_RESOLVE,
+                visibleChannels.map { it.requiresWebResolve }.toBooleanArray())
+            putExtra(PlayerActivity.EXTRA_CHANNEL_INDEX, channelAdapter.indexOf(channel).coerceAtLeast(0))
+            putExtra(PlayerActivity.EXTRA_IS_VOD, activeSection == SectionType.MOVIES_SERIES)
         }
         startActivity(intent)
     }
