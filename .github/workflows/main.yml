@@ -13,6 +13,58 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Ensure App Icons, TV Banner & Intro Video Exist
+        run: |
+          sudo apt-get update -y && sudo apt-get install -y python3-pil ffmpeg
+          python3 - << 'EOF'
+          import os
+          from PIL import Image, ImageDraw
+
+          res_dir = "app/src/main/res"
+          os.makedirs(f"{res_dir}/drawable", exist_ok=True)
+          os.makedirs(f"{res_dir}/raw", exist_ok=True)
+          for d in ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]:
+              os.makedirs(f"{res_dir}/mipmap-{d}", exist_ok=True)
+
+          # 1. Logo & Icons (Create gold/red emblem if not manually uploaded)
+          logo_file = f"{res_dir}/drawable/app_logo.png"
+          if not os.path.exists(logo_file):
+              img = Image.new("RGBA", (512, 512), (15, 12, 18, 255))
+              draw = ImageDraw.Draw(img)
+              draw.rounded_rectangle([16, 16, 496, 496], radius=90, fill=(22, 16, 24, 255), outline=(245, 184, 46, 255), width=14)
+              draw.rounded_rectangle([40, 40, 472, 472], radius=75, outline=(217, 30, 42, 255), width=6)
+              draw.polygon([(205, 150), (205, 362), (365, 256)], fill=(245, 184, 46, 255))
+              img.save(logo_file)
+          else:
+              img = Image.open(logo_file).convert("RGBA")
+
+          sizes = {"mipmap-mdpi": 48, "mipmap-hdpi": 72, "mipmap-xhdpi": 96, "mipmap-xxhdpi": 144, "mipmap-xxxhdpi": 192}
+          for folder, sz in sizes.items():
+              p1 = f"{res_dir}/{folder}/ic_launcher.png"
+              p2 = f"{res_dir}/{folder}/ic_launcher_round.png"
+              if not os.path.exists(p1):
+                  img.resize((sz, sz), Image.Resampling.LANCZOS).save(p1)
+              if not os.path.exists(p2):
+                  img.resize((sz, sz), Image.Resampling.LANCZOS).save(p2)
+
+          # 2. Android TV Banner (320x180)
+          banner_file = f"{res_dir}/drawable/tv_banner.png"
+          if not os.path.exists(banner_file):
+              banner = Image.new("RGBA", (320, 180), (15, 12, 18, 255))
+              bdraw = ImageDraw.Draw(banner)
+              bdraw.rectangle([4, 4, 315, 175], outline=(245, 184, 46, 255), width=4)
+              small = img.resize((130, 130), Image.Resampling.LANCZOS)
+              banner.paste(small, (95, 25), small)
+              banner.save(banner_file)
+          EOF
+
+          # 3. 5-Second Intro Video (Create valid MP4 from logo if intro_video.mp4 is missing)
+          if [ ! -f "app/src/main/res/raw/intro_video.mp4" ]; then
+            ffmpeg -y -loop 1 -i app/src/main/res/drawable/app_logo.png -f lavfi -i anullsrc=channel_layout=stereo:sample_rate=44100 \
+              -c:v libx264 -t 5 -pix_fmt yuv420p -vf "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2:black" \
+              -c:a aac -shortest app/src/main/res/raw/intro_video.mp4
+          fi
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
