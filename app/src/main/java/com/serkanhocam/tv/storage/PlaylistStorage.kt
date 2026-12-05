@@ -34,12 +34,6 @@ class PlaylistStorage(context: Context) {
         return item
     }
 
-    fun removeCustomSource(id: String) {
-        val list = getCustomSources()
-        list.removeAll { it.id == id }
-        saveList(list)
-    }
-
     private fun saveList(list: List<CustomSource>) {
         prefs.edit().putString("custom_sources", gson.toJson(list)).apply()
     }

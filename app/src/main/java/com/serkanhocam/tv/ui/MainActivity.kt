@@ -47,7 +47,7 @@ class MainActivity : AppCompatActivity() {
         storage = PlaylistStorage(this)
 
         setupRecyclerViews()
-        setupTopNavigation()
+        setupControls()
         loadAllSourcesAutomatically()
     }
 
@@ -66,21 +66,9 @@ class MainActivity : AppCompatActivity() {
         binding.rvChannels.adapter = channelAdapter
     }
 
-    private fun setupTopNavigation() {
-        binding.btnTabLive.setOnClickListener {
-            switchSection(SectionType.LIVE_TV)
-        }
-        binding.btnTabMovies.setOnClickListener {
-            switchSection(SectionType.MOVIES_SERIES)
-        }
-        binding.btnTabCustom.setOnClickListener {
-            switchSection(SectionType.CUSTOM_PLAYLIST)
-        }
+    private fun setupControls() {
         binding.btnAddLink.setOnClickListener {
             showAddUrlDialog()
-        }
-        binding.btnRefresh.setOnClickListener {
-            loadAllSourcesAutomatically()
         }
 
         binding.etSearch.addTextChangedListener(object : TextWatcher {
@@ -91,13 +79,11 @@ class MainActivity : AppCompatActivity() {
             }
             override fun afterTextChanged(s: Editable?) {}
         })
-
-        updateTabHighlight()
     }
 
     private fun loadAllSourcesAutomatically() {
         binding.progressBar.visibility = View.VISIBLE
-        binding.tvStatus.text = "Yayınlar ve listeler otomatik yükleniyor..."
+        binding.tvStatus.text = "Yayınlar yükleniyor..."
 
         lifecycleScope.launch {
             val liveDeferred = async { StreamRepository.fetchLiveBroadcasts() }
@@ -109,52 +95,22 @@ class MainActivity : AppCompatActivity() {
             customChannels = customDeferred.await()
 
             binding.progressBar.visibility = View.GONE
+            activeSection = if (liveChannels.isNotEmpty()) SectionType.LIVE_TV else SectionType.MOVIES_SERIES
+            selectedCategory = "Tümü"
             refreshCategoriesAndGrid()
-
-            if (activeSection == SectionType.LIVE_TV && liveChannels.isEmpty() && vodChannels.isNotEmpty()) {
-                Toast.makeText(
-                    this@MainActivity,
-                    "Canlı TV kaynağı güncelleniyor, Film & Dizi listesi hazır (${vodChannels.size} içerik).",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
         }
     }
 
-    private fun switchSection(section: SectionType) {
-        if (activeSection == section) return
-        activeSection = section
-        selectedCategory = "Tümü"
-        updateTabHighlight()
-        refreshCategoriesAndGrid()
-    }
-
-    private fun updateTabHighlight() {
-        binding.btnTabLive.isSelected = activeSection == SectionType.LIVE_TV
-        binding.btnTabMovies.isSelected = activeSection == SectionType.MOVIES_SERIES
-        binding.btnTabCustom.isSelected = activeSection == SectionType.CUSTOM_PLAYLIST
-
-        binding.btnTabLive.setBackgroundResource(
-            if (activeSection == SectionType.LIVE_TV) R.drawable.bg_tab_active else R.drawable.bg_focusable_item
-        )
-        binding.btnTabMovies.setBackgroundResource(
-            if (activeSection == SectionType.MOVIES_SERIES) R.drawable.bg_tab_active else R.drawable.bg_focusable_item
-        )
-        binding.btnTabCustom.setBackgroundResource(
-            if (activeSection == SectionType.CUSTOM_PLAYLIST) R.drawable.bg_tab_active else R.drawable.bg_focusable_item
-        )
-    }
-
-    private fun getActiveSectionList(): List<ChannelItem> {
+    private fun getCombinedList(): List<ChannelItem> {
         return when (activeSection) {
-            SectionType.LIVE_TV -> liveChannels
-            SectionType.MOVIES_SERIES -> vodChannels
+            SectionType.LIVE_TV -> liveChannels + customChannels
+            SectionType.MOVIES_SERIES -> vodChannels + customChannels
             SectionType.CUSTOM_PLAYLIST -> customChannels
         }
     }
 
     private fun refreshCategoriesAndGrid() {
-        val currentList = getActiveSectionList()
+        val currentList = getCombinedList()
 
         val categoryCounts = linkedMapOf<String, Int>()
         categoryCounts["Tümü"] = currentList.size
@@ -169,21 +125,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun filterAndDisplayChannels() {
-        val currentList = getActiveSectionList()
+        val currentList = getCombinedList()
         val filtered = currentList.filter { item ->
             val matchesCat = selectedCategory == "Tümü" || item.category.equals(selectedCategory, ignoreCase = true)
             val matchesSearch = searchQuery.isBlank() ||
-                    item.title.contains(searchQuery, ignoreCase = true) ||
-                    item.category.contains(searchQuery, ignoreCase = true)
+                item.title.contains(searchQuery, ignoreCase = true) ||
+                item.category.contains(searchQuery, ignoreCase = true)
             matchesCat && matchesSearch
         }
 
         channelAdapter.submitList(filtered)
-        binding.tvStatus.text = when (activeSection) {
-            SectionType.LIVE_TV -> "Canlı Yayınlar (${filtered.size} kanal)"
-            SectionType.MOVIES_SERIES -> "Film & Dizi Arşivi (${filtered.size} içerik)"
-            SectionType.CUSTOM_PLAYLIST -> "Özel M3U8 & Yayın Linkleri (${filtered.size} yayın)"
-        }
+        binding.tvStatus.text = "Yayınlar (${filtered.size})"
     }
 
     private fun showAddUrlDialog() {
@@ -195,29 +147,25 @@ class MainActivity : AppCompatActivity() {
         val rbStream = dialogView.findViewById<RadioButton>(R.id.rbSingleStream)
 
         AlertDialog.Builder(this, R.style.Theme_SerkanHocamTV_Dialog)
-            .setTitle("M3U8 veya Yayın Linki Ekle")
+            .setTitle("M3U8 Ekle")
             .setView(dialogView)
-            .setPositiveButton("Ekle ve Yükle") { _, _ ->
+            .setPositiveButton("Ekle") { _, _ ->
                 val url = etUrl.text.toString().trim()
                 val name = etName.text.toString().trim()
                 val cat = etCategory.text.toString().trim()
                 val isSingle = rbStream.isChecked && !rbM3u8.isChecked
 
                 if (url.isBlank() || (!url.startsWith("http://") && !url.startsWith("https://") && !url.startsWith("rtmp://") && !url.startsWith("rtsp://"))) {
-                    Toast.makeText(this, "Lütfen geçerli bir http/https M3U8 veya Stream URL girin.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Geçerli bir M3U8 veya Stream URL girin.", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
 
                 storage.addCustomSource(name, url, isSingle, cat)
-                Toast.makeText(this, "Bağlantı eklendi, yükleniyor...", Toast.LENGTH_SHORT).show()
-
                 lifecycleScope.launch {
                     binding.progressBar.visibility = View.VISIBLE
                     customChannels = StreamRepository.fetchCustomSources(storage.getCustomSources())
                     binding.progressBar.visibility = View.GONE
-                    activeSection = SectionType.CUSTOM_PLAYLIST
                     selectedCategory = "Tümü"
-                    updateTabHighlight()
                     refreshCategoriesAndGrid()
                 }
             }

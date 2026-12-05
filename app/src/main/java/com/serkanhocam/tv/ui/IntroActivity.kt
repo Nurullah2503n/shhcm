@@ -1,13 +1,11 @@
 package com.serkanhocam.tv.ui
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import androidx.appcompat.app.AppCompatActivity
-import com.serkanhocam.tv.R
 import com.serkanhocam.tv.databinding.ActivityIntroBinding
 
 class IntroActivity : AppCompatActivity() {
@@ -23,21 +21,8 @@ class IntroActivity : AppCompatActivity() {
         binding = ActivityIntroBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        val videoUri = Uri.parse("android.resource://$packageName/${R.raw.intro_video}")
-        binding.introVideoView.setVideoURI(videoUri)
-        binding.introVideoView.setOnPreparedListener { mp ->
-            mp.isLooping = false
-            binding.introVideoView.start()
-        }
-        binding.introVideoView.setOnCompletionListener {
-            navigateToMain()
-        }
-        binding.introVideoView.setOnErrorListener { _, _, _ ->
-            handler.postDelayed(goNextRunnable, 5000L)
-            true
-        }
-
-        handler.postDelayed(goNextRunnable, 5200L)
+        binding.tvWelcomeIntro.text = "SERKAN HOCAM TV HOŞGELDİNİZ"
+        handler.postDelayed(goNextRunnable, 2200L)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

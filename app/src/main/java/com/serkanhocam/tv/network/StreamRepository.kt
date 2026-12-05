@@ -25,10 +25,6 @@ object StreamRepository {
         .followSslRedirects(true)
         .build()
 
-    /**
-     * 1. LIVE BROADCAST SECTION: Pulls exclusively from https://tiviyo.lxi.be
-     * Parses M3U if returned directly, or scrapes web channel cards & embedded M3U8/EXO links.
-     */
     suspend fun fetchLiveBroadcasts(): List<ChannelItem> = withContext(Dispatchers.IO) {
         val results = mutableListOf<ChannelItem>()
         try {
@@ -69,8 +65,8 @@ object StreamRepository {
                         .ifBlank { inferLiveCategory(title) }
 
                     val logo = el.selectFirst("img")?.absUrl("src")?.takeIf { it.isNotBlank() }
-
                     val isDirectExo = isDirectPlayableUrl(rawHref)
+
                     results.add(
                         ChannelItem(
                             id = UUID.randomUUID().toString(),
@@ -109,10 +105,6 @@ object StreamRepository {
         results.distinctBy { "${it.title}_${it.streamUrl}" }
     }
 
-    /**
-     * 2. MOVIES & SERIES SECTION: Pulls exclusively from power-sinema.m3u
-     * Completely isolated from Live Broadcasts.
-     */
     suspend fun fetchMoviesAndSeries(): List<ChannelItem> = withContext(Dispatchers.IO) {
         try {
             val body = fetchUrlText(MOVIES_SERIES_SOURCE, null)
@@ -124,9 +116,6 @@ object StreamRepository {
         }
     }
 
-    /**
-     * 3. USER CUSTOM LINKS SECTION: Loads user-added M3U/M3U8 playlists and single Stream URLs.
-     */
     suspend fun fetchCustomSources(sources: List<CustomSource>): List<ChannelItem> = withContext(Dispatchers.IO) {
         val allItems = mutableListOf<ChannelItem>()
         for (src in sources) {
@@ -146,8 +135,7 @@ object StreamRepository {
                 } else {
                     val content = fetchUrlText(src.url, null)
                     if (content.contains("#EXTM3U") || content.contains("#EXTINF")) {
-                        val parsed = parseM3uContent(content, SectionType.CUSTOM_PLAYLIST, src.category, null)
-                        allItems.addAll(parsed)
+                        allItems.addAll(parseM3uContent(content, SectionType.CUSTOM_PLAYLIST, src.category, null))
                     } else {
                         allItems.add(
                             ChannelItem(
@@ -170,88 +158,19 @@ object StreamRepository {
         allItems
     }
 
-    /**
-     * Converts a website channel page (e.g., from tiviyo.lxi.be) into a direct EXO-compatible
-     * M3U8 / M3U / TS / MP4 stream URL by inspecting HTML, iframes, and player scripts.
-     */
-    suspend fun resolveWebStreamToExo(channel: ChannelItem): ResolvedStream = withContext(Dispatchers.IO) {
-        if (!channel.requiresWebResolve || isDirectPlayableUrl(channel.streamUrl)) {
-            return@withContext ResolvedStream(
-                playableUrl = channel.streamUrl,
-                referer = channel.referer ?: LIVE_BROADCAST_SOURCE,
-                userAgent = channel.userAgent ?: DEFAULT_USER_AGENT
-            )
-        }
-
-        try {
-            val visited = mutableSetOf<String>()
-            var currentUrl = channel.streamUrl
-            var currentReferer = channel.referer ?: LIVE_BROADCAST_SOURCE
-
-            for (depth in 0..2) {
-                if (!visited.add(currentUrl)) break
-                val html = fetchUrlText(currentUrl, currentReferer)
-                if (html.isBlank()) break
-
-                val streamPatterns = listOf(
-                    Regex("""["'](https?://[^"'\s<>]+\.m3u8(?:\?[^"'\s<>]*)?)["']""", RegexOption.IGNORE_CASE),
-                    Regex("""["'](https?://[^"'\s<>]+\.m3u(?:\?[^"'\s<>]*)?)["']""", RegexOption.IGNORE_CASE),
-                    Regex("""["'](https?://[^"'\s<>]+\.mpd(?:\?[^"'\s<>]*)?)["']""", RegexOption.IGNORE_CASE),
-                    Regex("""["'](https?://[^"'\s<>]+\.(?:ts|mp4|mkv)(?:\?[^"'\s<>]*)?)["']""", RegexOption.IGNORE_CASE),
-                    Regex("""(?:file|source|src|streamUrl|hlsUrl)\s*[:=]\s*["'](https?://[^"'\s<>]+)["']""", RegexOption.IGNORE_CASE)
-                )
-
-                for (pattern in streamPatterns) {
-                    val match = pattern.find(html)
-                    if (match != null) {
-                        val extracted = match.groupValues[1].replace("\\/", "/")
-                        return@withContext ResolvedStream(
-                            playableUrl = extracted,
-                            referer = currentUrl,
-                            userAgent = DEFAULT_USER_AGENT
-                        )
-                    }
-                }
-
-                val doc = Jsoup.parse(html, currentUrl)
-                val iframeSrc = doc.selectFirst("iframe[src]")?.absUrl("src")
-                if (!iframeSrc.isNullOrBlank() && iframeSrc != currentUrl) {
-                    currentReferer = currentUrl
-                    currentUrl = iframeSrc
-                } else {
-                    break
-                }
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-
-        ResolvedStream(
-            playableUrl = channel.streamUrl,
-            referer = channel.referer ?: LIVE_BROADCAST_SOURCE,
-            userAgent = channel.userAgent ?: DEFAULT_USER_AGENT
-        )
-    }
-
-    data class ResolvedStream(
-        val playableUrl: String,
-        val referer: String,
-        val userAgent: String
-    )
-
     fun isDirectPlayableUrl(url: String): Boolean {
         val lower = url.lowercase()
         return lower.contains(".m3u8") ||
-                lower.contains(".m3u") ||
-                lower.contains(".mpd") ||
-                lower.contains(".ts") ||
-                lower.contains(".mp4") ||
-                lower.contains(".mkv") ||
-                lower.startsWith("rtmp://") ||
-                lower.startsWith("rtsp://") ||
-                lower.contains(":8080/") ||
-                lower.contains(":8000/") ||
-                lower.contains("/live/")
+            lower.contains(".m3u") ||
+            lower.contains(".mpd") ||
+            lower.contains(".ts") ||
+            lower.contains(".mp4") ||
+            lower.contains(".mkv") ||
+            lower.startsWith("rtmp://") ||
+            lower.startsWith("rtsp://") ||
+            lower.contains(":8080/") ||
+            lower.contains(":8000/") ||
+            lower.contains("/live/")
     }
 
     private fun parseM3uContent(
@@ -330,7 +249,7 @@ object StreamRepository {
         return try {
             val path = URI(url).path ?: return "Yayın"
             path.substringAfterLast('/').substringBeforeLast('.').ifBlank { "Yayın" }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "Yayın"
         }
     }

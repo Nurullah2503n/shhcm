@@ -3,189 +3,124 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_dark"
-    android:orientation="vertical">
+    android:orientation="horizontal">
 
+    <!-- Left Panel: Logo + M3U8 Add Button + Categories -->
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="64dp"
+        android:layout_width="245dp"
+        android:layout_height="match_parent"
         android:background="@color/bg_sidebar"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="14dp">
+        android:orientation="vertical"
+        android:padding="12dp">
 
-        <ImageView
-            android:layout_width="42dp"
-            android:layout_height="42dp"
-            android:src="@drawable/app_logo" />
-
-        <TextView
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:text="SERKAN HOCAM TV"
-            android:textColor="@color/gold_primary"
-            android:textSize="16sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/btnTabLive"
-            android:layout_width="wrap_content"
-            android:layout_height="42dp"
-            android:layout_marginStart="18dp"
-            android:background="@drawable/bg_tab_active"
-            android:focusable="true"
-            android:nextFocusRight="@id/btnTabMovies"
-            android:paddingHorizontal="14dp"
-            android:text="CANLI YAYINLAR"
-            android:textColor="@color/text_white"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            <ImageView
+                android:id="@+id/ivMainLogo"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:src="@drawable/app_logo" />
 
-        <Button
-            android:id="@+id/btnTabMovies"
-            android:layout_width="wrap_content"
-            android:layout_height="42dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/bg_focusable_item"
-            android:focusable="true"
-            android:nextFocusLeft="@id/btnTabLive"
-            android:nextFocusRight="@id/btnTabCustom"
-            android:paddingHorizontal="14dp"
-            android:text="FİLM &amp; DİZİ"
-            android:textColor="@color/text_white"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <Button
-            android:id="@+id/btnTabCustom"
-            android:layout_width="wrap_content"
-            android:layout_height="42dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/bg_focusable_item"
-            android:focusable="true"
-            android:nextFocusLeft="@id/btnTabMovies"
-            android:nextFocusRight="@id/btnAddLink"
-            android:paddingHorizontal="14dp"
-            android:text="ÖZEL LİNKLER"
-            android:textColor="@color/text_white"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
-        <View
-            android:layout_width="0dp"
-            android:layout_height="1dp"
-            android:layout_weight="1" />
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
+                android:text="SERKAN HOCAM TV"
+                android:textColor="@color/gold_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <Button
             android:id="@+id/btnAddLink"
-            android:layout_width="wrap_content"
-            android:layout_height="42dp"
-            android:background="@drawable/bg_focusable_item"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/bg_tab_active"
             android:focusable="true"
-            android:nextFocusRight="@id/btnRefresh"
-            android:paddingHorizontal="12dp"
-            android:text="+ M3U8 / URL EKLE"
+            android:focusableInTouchMode="true"
+            android:text="+ M3U8 EKLE"
+            android:textColor="@color/text_white"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="KATEGORİLER"
             android:textColor="@color/gold_primary"
             android:textSize="12sp"
             android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/btnRefresh"
-            android:layout_width="wrap_content"
-            android:layout_height="42dp"
-            android:layout_marginStart="8dp"
-            android:background="@drawable/bg_focusable_item"
-            android:focusable="true"
-            android:paddingHorizontal="12dp"
-            android:text="YENİLE"
-            android:textColor="@color/text_white"
-            android:textSize="12sp" />
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvCategories"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:focusable="true" />
     </LinearLayout>
 
+    <!-- Right Content Area -->
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
         android:layout_weight="1"
-        android:orientation="horizontal">
+        android:orientation="vertical"
+        android:padding="12dp">
 
         <LinearLayout
-            android:layout_width="235dp"
-            android:layout_height="match_parent"
-            android:background="@color/bg_sidebar"
-            android:orientation="vertical"
-            android:padding="10dp">
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
             <TextView
-                android:layout_width="match_parent"
+                android:id="@+id/tvStatus"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:text="KATEGORİLER"
-                android:textColor="@color/gold_primary"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:layout_weight="1"
+                android:text="Yayınlar yükleniyor..."
+                android:textColor="@color/text_muted"
+                android:textSize="13sp" />
 
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/rvCategories"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:clipToPadding="false"
-                android:focusable="true" />
+            <EditText
+                android:id="@+id/etSearch"
+                android:layout_width="220dp"
+                android:layout_height="38dp"
+                android:background="@drawable/bg_focusable_item"
+                android:hint="Ara..."
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:paddingHorizontal="12dp"
+                android:singleLine="true"
+                android:textColor="@color/text_white"
+                android:textColorHint="@color/text_muted"
+                android:textSize="13sp" />
         </LinearLayout>
 
-        <LinearLayout
-            android:layout_width="0dp"
+        <ProgressBar
+            android:id="@+id/progressBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="4dp"
+            android:layout_marginBottom="8dp"
+            android:indeterminate="true"
+            android:indeterminateTint="@color/gold_primary"
+            android:visibility="gone" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvChannels"
+            android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:orientation="vertical"
-            android:padding="12dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="10dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/tvStatus"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Yayınlar yükleniyor..."
-                    android:textColor="@color/text_muted"
-                    android:textSize="13sp" />
-
-                <EditText
-                    android:id="@+id/etSearch"
-                    android:layout_width="220dp"
-                    android:layout_height="38dp"
-                    android:background="@drawable/bg_focusable_item"
-                    android:hint="Kanal veya film ara..."
-                    android:imeOptions="actionSearch"
-                    android:inputType="text"
-                    android:paddingHorizontal="12dp"
-                    android:singleLine="true"
-                    android:textColor="@color/text_white"
-                    android:textColorHint="@color/text_muted"
-                    android:textSize="13sp" />
-            </LinearLayout>
-
-            <ProgressBar
-                android:id="@+id/progressBar"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="match_parent"
-                android:layout_height="4dp"
-                android:layout_marginBottom="8dp"
-                android:indeterminate="true"
-                android:indeterminateTint="@color/gold_primary"
-                android:visibility="gone" />
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/rvChannels"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:clipToPadding="false" />
-        </LinearLayout>
+            android:clipToPadding="false" />
     </LinearLayout>
 
 </LinearLayout>
