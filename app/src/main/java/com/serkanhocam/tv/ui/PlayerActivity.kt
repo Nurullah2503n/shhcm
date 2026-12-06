@@ -26,6 +26,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.serkanhocam.tv.databinding.ActivityPlayerBinding
 import com.serkanhocam.tv.network.StreamRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -84,7 +85,6 @@ class PlayerActivity : AppCompatActivity() {
         currentChannelIndex = intent.getIntExtra(EXTRA_CHANNEL_INDEX, 0).coerceAtLeast(0)
         isVodContent = intent.getBooleanExtra(EXTRA_IS_VOD, false)
 
-        binding.btnBackPlayer.setOnClickListener { finish() }
         binding.playerView.setOnClickListener { binding.playerView.showController() }
         startSelectedChannel()
     }
@@ -110,7 +110,6 @@ class PlayerActivity : AppCompatActivity() {
             else intent.getStringExtra(EXTRA_USER_AGENT)
         val effectiveUserAgent = userAgent ?: StreamRepository.DEFAULT_USER_AGENT
 
-        binding.tvPlayerTitle.text = "${currentChannelIndex + 1}. $title  •  $category"
         if (rawUrl.isBlank()) {
             Toast.makeText(this, "Yayın adresi bulunamadı.", Toast.LENGTH_SHORT).show()
             return
@@ -120,40 +119,56 @@ class PlayerActivity : AppCompatActivity() {
             binding.playerLoading.visibility = View.VISIBLE
             binding.tvResolvingHint.text = "Yayın türü ve akış adresi kontrol ediliyor..."
             binding.tvResolvingHint.visibility = View.VISIBLE
-
-            val resolved = resolveStreamUrl(rawUrl, referer, effectiveUserAgent)
-            when (resolved.status) {
-                ResolveStatus.READY -> initializeExoPlayer(
-                    streamUrl = resolved.url,
-                    mimeType = resolved.mimeType,
-                    referer = resolved.referer,
-                    userAgent = effectiveUserAgent
-                )
-                ResolveStatus.NEEDS_WEBVIEW -> {
-                    binding.tvResolvingHint.text = "Embed/JS oynatıcıdan yayın yakalanıyor..."
-                    interceptStreamWithWebView(
-                        pageUrl = resolved.url,
+            try {
+                val resolved = resolveStreamUrl(rawUrl, referer, effectiveUserAgent)
+                if (isFinishing || isDestroyed) return@launch
+                when (resolved.status) {
+                    ResolveStatus.READY -> initializeExoPlayer(
+                        streamUrl = resolved.url,
+                        mimeType = resolved.mimeType,
                         referer = resolved.referer,
-                        userAgent = effectiveUserAgent,
-                        onStreamFound = { interceptedUrl ->
-                            initializeExoPlayer(
-                                streamUrl = interceptedUrl,
-                                mimeType = detectMimeType(interceptedUrl, ""),
-                                referer = resolved.url,
-                                userAgent = effectiveUserAgent
-                            )
-                        },
-                        onNotFound = {
-                            if (!isFinishing && !isDestroyed) {
-                                binding.playerLoading.visibility = View.GONE
-                                Toast.makeText(
-                                    this@PlayerActivity,
-                                    "Bağlantı video değil, web sayfası döndürüyor ve akış bulunamadı.",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
+                        userAgent = effectiveUserAgent
                     )
+                    ResolveStatus.NEEDS_WEBVIEW -> {
+                        binding.tvResolvingHint.text = "Embed/JS oynatıcıdan yayın yakalanıyor..."
+                        interceptStreamWithWebView(
+                            pageUrl = resolved.url,
+                            referer = resolved.referer,
+                            userAgent = effectiveUserAgent,
+                            onStreamFound = { interceptedUrl ->
+                                if (!isFinishing && !isDestroyed) {
+                                    initializeExoPlayer(
+                                        streamUrl = interceptedUrl,
+                                        mimeType = detectMimeType(interceptedUrl, ""),
+                                        referer = resolved.url,
+                                        userAgent = effectiveUserAgent
+                                    )
+                                }
+                            },
+                            onNotFound = {
+                                if (!isFinishing && !isDestroyed) {
+                                    binding.playerLoading.visibility = View.GONE
+                                    Toast.makeText(
+                                        this@PlayerActivity,
+                                        "Bağlantı video değil, web sayfası döndürüyor ve akış bulunamadı.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        )
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (!isFinishing && !isDestroyed) {
+                    binding.playerLoading.visibility = View.GONE
+                    binding.tvResolvingHint.visibility = View.GONE
+                    Toast.makeText(
+                        this@PlayerActivity,
+                        "Yayın açılırken hata oluştu: ${error.localizedMessage ?: error.javaClass.simpleName}",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         }
@@ -378,22 +393,23 @@ class PlayerActivity : AppCompatActivity() {
             .setBufferDurationsMs(15_000, 50_000, 2_500, 5_000)
             .build()
 
-        val exoPlayer = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .setLoadControl(loadControl)
-            .build()
+        try {
+            require(streamUrl.startsWith("http://", true) || streamUrl.startsWith("https://", true) ||
+                streamUrl.startsWith("rtsp://", true)) { "Desteklenmeyen yayın adresi" }
+            val exoPlayer = ExoPlayer.Builder(this)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+                .setLoadControl(loadControl)
+                .build()
 
-        player = exoPlayer
-        binding.playerView.player = exoPlayer
+            player = exoPlayer
+            binding.playerView.player = exoPlayer
 
-        val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(streamUrl))
-        if (!mimeType.isNullOrBlank()) {
-            mediaItemBuilder.setMimeType(mimeType)
-        }
+            val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(streamUrl))
+            if (!mimeType.isNullOrBlank()) mediaItemBuilder.setMimeType(mimeType)
 
-        exoPlayer.setMediaItem(mediaItemBuilder.build())
-        exoPlayer.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-        exoPlayer.playWhenReady = true
+            exoPlayer.setMediaItem(mediaItemBuilder.build())
+            exoPlayer.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+            exoPlayer.playWhenReady = true
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -423,7 +439,19 @@ class PlayerActivity : AppCompatActivity() {
             }
         })
 
-        exoPlayer.prepare()
+            exoPlayer.prepare()
+        } catch (error: Exception) {
+            player?.release()
+            player = null
+            binding.playerView.player = null
+            binding.playerLoading.visibility = View.GONE
+            binding.tvResolvingHint.visibility = View.GONE
+            Toast.makeText(
+                this,
+                "Oynatıcı başlatılamadı: ${error.localizedMessage ?: error.javaClass.simpleName}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun seekVodBy(deltaMs: Long) {

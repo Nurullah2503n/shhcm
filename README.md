@@ -21,3 +21,10 @@ Film/dizi modunda D-pad yön tuşları kanal değiştirmez. Canlı TV modunda ya
 ## Derleme
 
 Android Studio ile projeyi açıp Gradle senkronizasyonunu tamamlayın. JDK 17 ve Gradle 8.7 kullanılır. GitHub Actions, `main` veya `master` dalına gönderimde `assembleDebug` çalıştırır ve APK dosyasını artifact olarak yükler.
+
+
+## Son oynatıcı düzenlemesi
+- Oynatıcı ekranındaki sabit üst başlık/geri butonu katmanı kaldırıldı.
+- Video artık ekranın tamamını kaplar; oynatıcı kontrolleri yalnızca kullanıcı etkileşimiyle görünür.
+- Geri çıkış kumandanın BACK tuşuyla yapılır.
+- Yayın açılışındaki kapanmanın kesin kök nedenini doğrulamak için gerçek cihazdan Android Studio Logcat kaydı gerekir.
