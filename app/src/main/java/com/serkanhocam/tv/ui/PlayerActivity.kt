@@ -37,6 +37,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.ui.PlayerView
 import com.serkanhocam.tv.databinding.ActivityPlayerBinding
 import com.serkanhocam.tv.model.PlaybackQueue
 import com.serkanhocam.tv.model.SectionType
@@ -68,6 +69,7 @@ class PlayerActivity : AppCompatActivity() {
         private const val PROGRESS_CHECK_MS = 2_000L     // görüntü ilerliyor mu kontrolü
         private const val FROZEN_TICKS_LIMIT = 3         // 3 x 2 sn ilerlemezse görüntü dondu say
         private const val BANNER_VISIBLE_MS = 3_500L
+        private const val TOP_BAR_VISIBLE_MS = 4_000L
     }
 
     private lateinit var binding: ActivityPlayerBinding
@@ -118,6 +120,9 @@ class PlayerActivity : AppCompatActivity() {
         pendingItem = null
         if (item != null) playQueueItem(item)
     }
+    // Üstteki Geri / kanal adı çubuğu: yayın başlayınca kaybolur, dokununca veya kumandada
+    // OK / sarma / kanal geçişinde kısa süre görünür.
+    private val hideTopBarRunnable = Runnable { binding.playerTopBar.visibility = View.GONE }
     private val bannerHideRunnable = Runnable { binding.channelBanner.visibility = View.GONE }
 
     // Kumanda: ekran üstü bilgi (OSD) ve rakamla kanal seçimi
@@ -142,6 +147,11 @@ class PlayerActivity : AppCompatActivity() {
         val userAgent = intent.getStringExtra(EXTRA_USER_AGENT) ?: StreamRepository.DEFAULT_USER_AGENT
 
         binding.btnBackPlayer.setOnClickListener { finish() }
+        binding.playerView.setControllerVisibilityListener(
+            PlayerView.ControllerVisibilityListener { visibility ->
+                if (visibility == View.VISIBLE) showTopBar() else hideTopBar()
+            }
+        )
 
         if (rawUrl.isBlank()) {
             Toast.makeText(this, "Yayın adresi bulunamadı.", Toast.LENGTH_SHORT).show()
@@ -156,6 +166,17 @@ class PlayerActivity : AppCompatActivity() {
 
         startPlayback(title, rawUrl, category, referer, userAgent)
         PlaybackQueue.current()?.let { showChannelBanner(it) }
+    }
+
+    private fun showTopBar(durationMs: Long = TOP_BAR_VISIBLE_MS) {
+        binding.playerTopBar.visibility = View.VISIBLE
+        mainHandler.removeCallbacks(hideTopBarRunnable)
+        mainHandler.postDelayed(hideTopBarRunnable, durationMs)
+    }
+
+    private fun hideTopBar() {
+        mainHandler.removeCallbacks(hideTopBarRunnable)
+        binding.playerTopBar.visibility = View.GONE
     }
 
     private fun enterImmersiveMode() {
@@ -495,6 +516,7 @@ class PlayerActivity : AppCompatActivity() {
                     Player.STATE_READY -> {
                         binding.playerLoading.visibility = View.GONE
                         binding.tvResolvingHint.visibility = View.GONE
+                        if (binding.playerTopBar.visibility == View.VISIBLE) showTopBar()
                         mainHandler.removeCallbacks(stallRunnable)
                         retryCount = 0
                         stallRetries = 0
@@ -839,6 +861,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         // Kanal adı hemen görünür; yayın, tuşa basmayı bıraktıktan kısa süre sonra açılır
         showChannelBanner(item)
+        showTopBar()
         binding.tvPlayerTitle.text = "${item.title}  •  ${item.category}"
         binding.playerLoading.visibility = View.VISIBLE
         pendingItem = item
@@ -848,6 +871,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun playQueueItem(item: ChannelItem) {
         showChannelBanner(item)
+        showTopBar()
         startPlayback(
             title = item.title,
             rawUrl = item.streamUrl,
@@ -935,6 +959,7 @@ class PlayerActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(numberCommitRunnable)
         mainHandler.removeCallbacks(pendingSwitchRunnable)
         mainHandler.removeCallbacks(bannerHideRunnable)
+        mainHandler.removeCallbacks(hideTopBarRunnable)
         mainHandler.removeCallbacks(retryRunnable)
         mainHandler.removeCallbacks(stallRunnable)
         stopProgressWatchdog()

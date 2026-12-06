@@ -20,3 +20,4 @@
 * Ekran uyumasın: FLAG_KEEP_SCREEN_ON + ekran WakeLock'u (oynatıcı açıkken), ekrandan çıkınca bırakılır.
 * M3U8 Ekle penceresine "Sıfırla" düğmesi: sadece eklenenleri sil / hepsini sil (otomatik + eklenen) /
   varsayılana dön. Hepsini sil seçilirse otomatik yayınlar kapanır, sadece eklediğiniz listeler görünür.
+* Oynatıcıda üstteki Geri/başlık çubuğu yayın başlayınca kaybolur; ekrana dokununca, kumandada OK/sarma/kanal geçişinde 4 sn görünüp tekrar gizlenir.
