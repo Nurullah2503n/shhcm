@@ -130,7 +130,7 @@ class MainActivity : AppCompatActivity() {
             liveChannels = ChannelCache.live.orEmpty()
             vodChannels = ChannelCache.vod.orEmpty()
             customChannels = ChannelCache.custom.orEmpty()
-            activeSection = if (liveChannels.isNotEmpty()) SectionType.LIVE_TV else SectionType.MOVIES_SERIES
+            activeSection = pickDefaultSection()
             refreshCategoriesAndGrid()
             focusFirstChannelOnce()
             return
@@ -140,8 +140,10 @@ class MainActivity : AppCompatActivity() {
         binding.tvStatus.text = "Yayınlar yükleniyor..."
 
         lifecycleScope.launch {
-            val liveDeferred = async { StreamRepository.fetchLiveBroadcasts() }
-            val vodDeferred = async { StreamRepository.fetchMoviesAndSeries() }
+            // Sıfırlamada otomatik yayınlar kapatıldıysa sadece eklenen listeler yüklenir
+            val autoEnabled = storage.isAutoSourcesEnabled()
+            val liveDeferred = async { if (autoEnabled) StreamRepository.fetchLiveBroadcasts() else emptyList() }
+            val vodDeferred = async { if (autoEnabled) StreamRepository.fetchMoviesAndSeries() else emptyList() }
             val customDeferred = async { StreamRepository.fetchCustomSources(storage.getCustomSources()) }
 
             liveChannels = liveDeferred.await()
@@ -153,10 +155,16 @@ class MainActivity : AppCompatActivity() {
             ChannelCache.custom = customChannels
 
             binding.progressBar.visibility = View.GONE
-            activeSection = if (liveChannels.isNotEmpty()) SectionType.LIVE_TV else SectionType.MOVIES_SERIES
+            activeSection = pickDefaultSection()
             refreshCategoriesAndGrid()
             focusFirstChannelOnce()
         }
+    }
+
+    private fun pickDefaultSection(): SectionType = when {
+        liveChannels.isNotEmpty() -> SectionType.LIVE_TV
+        vodChannels.isNotEmpty() -> SectionType.MOVIES_SERIES
+        else -> SectionType.CUSTOM_PLAYLIST
     }
 
     /** Kumanda ile açılışta imleç doğrudan ilk kanalda başlasın. */
@@ -205,7 +213,11 @@ class MainActivity : AppCompatActivity() {
 
         displayedChannels = filtered
         channelAdapter.submitList(filtered)
-        binding.tvStatus.text = "Yayınlar (${filtered.size})"
+        binding.tvStatus.text = if (currentList.isEmpty()) {
+            "Liste boş — + M3U8 EKLE ile liste ekleyin"
+        } else {
+            "Yayınlar (${filtered.size})"
+        }
     }
 
     private fun showAddUrlDialog() {
@@ -241,7 +253,41 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton("İptal", null)
+            .setNeutralButton("Sıfırla") { _, _ -> showResetDialog() }
             .show()
+    }
+
+    /** Yığılmayı önlemek için otomatik gelen ve eklenen listeleri sıfırlama seçenekleri. */
+    private fun showResetDialog() {
+        val options = arrayOf(
+            "Sadece eklediğim listeleri sil",
+            "Hepsini sil (otomatik gelenler + eklediklerim)",
+            "Varsayılana dön (otomatik yayınlar geri gelsin, eklediklerim silinir)"
+        )
+        AlertDialog.Builder(this, R.style.Theme_SerkanHocamTV_Dialog)
+            .setTitle("Listeyi Sıfırla")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> resetSources(autoEnabled = storage.isAutoSourcesEnabled())
+                    1 -> resetSources(autoEnabled = false)
+                    else -> resetSources(autoEnabled = true)
+                }
+            }
+            .setNegativeButton("İptal", null)
+            .show()
+    }
+
+    private fun resetSources(autoEnabled: Boolean) {
+        storage.clearCustomSources()
+        storage.setAutoSourcesEnabled(autoEnabled)
+        ChannelCache.clear()
+        liveChannels = emptyList()
+        vodChannels = emptyList()
+        customChannels = emptyList()
+        selectedCategory = "Tümü"
+        refreshCategoriesAndGrid()
+        loadAllSourcesAutomatically()
+        Toast.makeText(this, "Liste sıfırlandı.", Toast.LENGTH_SHORT).show()
     }
 
     private fun openPlayer(channel: ChannelItem) {

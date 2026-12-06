@@ -14,3 +14,9 @@
 * Ekran döndürülünce kanal listesi yeniden indirilmez (ChannelCache), seçili kategori korunur.
 * M3U8 ekle penceresi küçük ekranlarda kaydırılabilir.
 * Manifest: dikey/yatay ekran zorunluluğu kaldırıldı (screen.portrait / screen.landscape required=false).
+* Donma önlemleri (ek): görüntü ilerlemesi her 2 sn denetlenir, 6 sn ilerlemezse yayın yeniden bağlanır;
+  tampon takılması 12 sn; ağ kopmasında 5 deneme; internet geri gelince otomatik devam;
+  yayın bağlantısında kısa zaman aşımı ve 6 yükleme denemesi.
+* Ekran uyumasın: FLAG_KEEP_SCREEN_ON + ekran WakeLock'u (oynatıcı açıkken), ekrandan çıkınca bırakılır.
+* M3U8 Ekle penceresine "Sıfırla" düğmesi: sadece eklenenleri sil / hepsini sil (otomatik + eklenen) /
+  varsayılana dön. Hepsini sil seçilirse otomatik yayınlar kapanır, sadece eklediğiniz listeler görünür.

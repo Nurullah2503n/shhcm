@@ -34,6 +34,18 @@ class PlaylistStorage(context: Context) {
         return item
     }
 
+    /** Kullanıcının eklediği tüm liste ve yayın linklerini siler. */
+    fun clearCustomSources() {
+        prefs.edit().remove("custom_sources").apply()
+    }
+
+    /** Otomatik gelen yayınlar (canlı + film/dizi) açık mı? Varsayılan: açık. */
+    fun isAutoSourcesEnabled(): Boolean = prefs.getBoolean("auto_sources_enabled", true)
+
+    fun setAutoSourcesEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_sources_enabled", enabled).apply()
+    }
+
     private fun saveList(list: List<CustomSource>) {
         prefs.edit().putString("custom_sources", gson.toJson(list)).apply()
     }

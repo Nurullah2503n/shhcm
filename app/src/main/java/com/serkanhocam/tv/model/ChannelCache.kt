@@ -9,5 +9,11 @@ object ChannelCache {
     var vod: List<ChannelItem>? = null
     var custom: List<ChannelItem>? = null
 
+    fun clear() {
+        live = null
+        vod = null
+        custom = null
+    }
+
     fun isComplete(): Boolean = live != null && vod != null && custom != null
 }

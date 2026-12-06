@@ -1,9 +1,15 @@
 package com.serkanhocam.tv.ui
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -30,6 +36,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import com.serkanhocam.tv.databinding.ActivityPlayerBinding
 import com.serkanhocam.tv.model.PlaybackQueue
 import com.serkanhocam.tv.model.SectionType
@@ -55,9 +62,11 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_USER_AGENT = "extra_user_agent"
         const val EXTRA_WEB_RESOLVE = "extra_web_resolve"
 
-        private const val MAX_RETRIES = 3
+        private const val MAX_RETRIES = 5
         private const val SWITCH_DEBOUNCE_MS = 400L      // hızlı kanal geçişinde sadece son kanal açılır
-        private const val STALL_TIMEOUT_MS = 20_000L     // bu süre takılırsa yayın yeniden bağlanır
+        private const val STALL_TIMEOUT_MS = 12_000L     // bu süre tamponda takılırsa yayın yeniden bağlanır
+        private const val PROGRESS_CHECK_MS = 2_000L     // görüntü ilerliyor mu kontrolü
+        private const val FROZEN_TICKS_LIMIT = 3         // 3 x 2 sn ilerlemezse görüntü dondu say
         private const val BANNER_VISIBLE_MS = 3_500L
     }
 
@@ -69,6 +78,25 @@ class PlayerActivity : AppCompatActivity() {
     private var playerInitialized = false
     private var resolveJob: Job? = null
     private var playbackToken = 0
+
+    // Ekran uyumasın / donma kontrolü / ağ dönüşü
+    private var screenWakeLock: PowerManager.WakeLock? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var lastProgressPos = -1L
+    private var frozenTicks = 0
+    private val progressRunnable = object : Runnable {
+        override fun run() {
+            checkPlaybackProgress()
+            mainHandler.postDelayed(this, PROGRESS_CHECK_MS)
+        }
+    }
+    private val playbackClient by lazy {
+        StreamRepository.okHttpClient.newBuilder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
     @Volatile private var currentPeekCall: Call? = null
 
     // Donma / kopma önlemleri
@@ -151,6 +179,7 @@ class PlayerActivity : AppCompatActivity() {
         currentPeekCall?.cancel()
         mainHandler.removeCallbacks(retryRunnable)
         mainHandler.removeCallbacks(stallRunnable)
+        stopProgressWatchdog()
         retryCount = 0
         stallRetries = 0
         mimeFallbackStep = 0
@@ -424,7 +453,7 @@ class PlayerActivity : AppCompatActivity() {
             headers["Origin"] = referer.trimEnd('/')
         }
 
-        val dataSourceFactory = OkHttpDataSource.Factory(StreamRepository.okHttpClient)
+        val dataSourceFactory = OkHttpDataSource.Factory(playbackClient)
             .setDefaultRequestProperties(headers)
 
         val loadControl = DefaultLoadControl.Builder()
@@ -433,7 +462,10 @@ class PlayerActivity : AppCompatActivity() {
             .build()
 
         val exoPlayer = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
+            )
             .setLoadControl(loadControl)
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
@@ -482,6 +514,7 @@ class PlayerActivity : AppCompatActivity() {
         })
 
         exoPlayer.prepare()
+        startProgressWatchdog()
     }
 
     private fun isRetryableError(error: PlaybackException): Boolean {
@@ -544,15 +577,123 @@ class PlayerActivity : AppCompatActivity() {
     private fun onStallDetected() {
         val p = player ?: return
         if (p.playbackState != Player.STATE_BUFFERING) return
-        if (stallRetries < 2) {
+        if (stallRetries < 4) {
             stallRetries++
-            showOsd("Yayın takıldı, yeniden bağlanılıyor...", 2_500L)
-            p.stop()
-            p.prepare()
-            p.play()
+            reconnectCurrent("Yayın takıldı, yeniden bağlanılıyor...")
         } else {
             showOsd("Yayın yanıt vermiyor. Başka bir kanalı deneyin.", 3_500L)
         }
+    }
+
+    /** Aynı yayını (canlıda canlı uca, filmde kaldığı yere) yeniden bağlar. */
+    private fun reconnectCurrent(message: String) {
+        val p = player ?: return
+        showOsd(message, 2_500L)
+        binding.playerLoading.visibility = View.VISIBLE
+        val isLive = p.isCurrentMediaItemLive
+        val resumeAt = p.currentPosition
+        p.stop()
+        if (!isLive && resumeAt > 0L) p.seekTo(resumeAt)
+        p.prepare()
+        p.play()
+    }
+
+    private fun startProgressWatchdog() {
+        lastProgressPos = -1L
+        frozenTicks = 0
+        mainHandler.removeCallbacks(progressRunnable)
+        mainHandler.postDelayed(progressRunnable, PROGRESS_CHECK_MS)
+    }
+
+    private fun stopProgressWatchdog() {
+        mainHandler.removeCallbacks(progressRunnable)
+        lastProgressPos = -1L
+        frozenTicks = 0
+    }
+
+    /** Oynuyor görünüp görüntü ilerlemiyorsa (donma) yayını yeniden bağlar. */
+    private fun checkPlaybackProgress() {
+        val p = player ?: return
+        if (!p.isPlaying) {
+            lastProgressPos = -1L
+            frozenTicks = 0
+            return
+        }
+        val pos = p.currentPosition
+        if (pos != lastProgressPos) {
+            lastProgressPos = pos
+            frozenTicks = 0
+            return
+        }
+        frozenTicks++
+        if (frozenTicks >= FROZEN_TICKS_LIMIT) {
+            frozenTicks = 0
+            reconnectCurrent("Görüntü dondu, yeniden bağlanılıyor...")
+        }
+    }
+
+    // ---- Ekranın uyumaması -------------------------------------------------
+    @Suppress("DEPRECATION")
+    private fun acquireScreenLock() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        binding.root.keepScreenOn = true
+        try {
+            if (screenWakeLock?.isHeld == true) return
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            screenWakeLock = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE,
+                "SerkanHocamTV:player"
+            ).apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (_: Exception) {
+            // İzin/yetki sorunu olsa bile FLAG_KEEP_SCREEN_ON zaten aktif
+        }
+    }
+
+    private fun releaseScreenLock() {
+        try {
+            screenWakeLock?.takeIf { it.isHeld }?.release()
+        } catch (_: Exception) {
+        }
+        screenWakeLock = null
+    }
+
+    // ---- İnternet geri gelince otomatik devam ------------------------------
+    private fun registerNetworkWatcher() {
+        if (networkCallback != null) return
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    mainHandler.post {
+                        val p = player ?: return@post
+                        if (p.playerError != null) {
+                            retryCount = 0
+                            p.prepare()
+                            p.play()
+                        }
+                    }
+                }
+            }
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterNetworkWatcher() {
+        val callback = networkCallback ?: return
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.unregisterNetworkCallback(callback)
+        } catch (_: Exception) {
+        }
+        networkCallback = null
     }
 
     // ---------------------------------------------------------------------
@@ -772,11 +913,20 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        acquireScreenLock()
+        registerNetworkWatcher()
         player?.play()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        acquireScreenLock()
     }
 
     override fun onStop() {
         super.onStop()
+        releaseScreenLock()
+        unregisterNetworkWatcher()
         player?.pause()
     }
 
@@ -787,6 +937,9 @@ class PlayerActivity : AppCompatActivity() {
         mainHandler.removeCallbacks(bannerHideRunnable)
         mainHandler.removeCallbacks(retryRunnable)
         mainHandler.removeCallbacks(stallRunnable)
+        stopProgressWatchdog()
+        releaseScreenLock()
+        unregisterNetworkWatcher()
         currentPeekCall?.cancel()
         resolveJob?.cancel()
         cleanupWebView()
