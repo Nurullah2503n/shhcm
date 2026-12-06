@@ -1,6 +1,10 @@
 package com.serkanhocam.tv.ui
 
 import android.app.AlertDialog
+import android.app.UiModeManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.content.Intent
 import android.os.Bundle
 import android.text.Editable
@@ -17,6 +21,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.serkanhocam.tv.R
 import com.serkanhocam.tv.databinding.ActivityMainBinding
+import com.serkanhocam.tv.model.ChannelCache
 import com.serkanhocam.tv.model.ChannelItem
 import com.serkanhocam.tv.model.PlaybackQueue
 import com.serkanhocam.tv.model.SectionType
@@ -49,10 +54,40 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         storage = PlaylistStorage(this)
+        savedInstanceState?.getString(STATE_CATEGORY)?.let { selectedCategory = it }
 
         setupRecyclerViews()
         setupControls()
         loadAllSourcesAutomatically()
+    }
+
+    companion object {
+        private const val STATE_CATEGORY = "state_category"
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_CATEGORY, selectedCategory)
+    }
+
+    private fun isPortrait(): Boolean =
+        resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+
+    /** Ekran genişliğine göre sütun sayısı: telefon dikey 2, yatay 2-3, TV 3-4, tablet daha fazla. */
+    private fun computeSpanCount(): Int {
+        val dm = resources.displayMetrics
+        val widthDp = dm.widthPixels / dm.density
+        val portrait = isPortrait()
+        val available = if (portrait) widthDp - 24f else widthDp - 245f - 24f
+        val minColumnDp = if (portrait) 160f else 230f
+        return (available / minColumnDp).toInt().coerceIn(1, 6)
+    }
+
+    private fun isTelevisionDevice(): Boolean {
+        val uiMode = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isTvMode = uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val hasTouch = packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+        return isTvMode || !hasTouch
     }
 
     private fun setupRecyclerViews() {
@@ -60,13 +95,17 @@ class MainActivity : AppCompatActivity() {
             selectedCategory = category
             filterAndDisplayChannels()
         }
-        binding.rvCategories.layoutManager = LinearLayoutManager(this)
+        binding.rvCategories.layoutManager = LinearLayoutManager(
+            this,
+            if (isPortrait()) LinearLayoutManager.HORIZONTAL else LinearLayoutManager.VERTICAL,
+            false
+        )
         binding.rvCategories.adapter = categoryAdapter
 
         channelAdapter = ChannelAdapter { channel ->
             openPlayer(channel)
         }
-        binding.rvChannels.layoutManager = GridLayoutManager(this, 3)
+        binding.rvChannels.layoutManager = GridLayoutManager(this, computeSpanCount())
         binding.rvChannels.adapter = channelAdapter
     }
 
@@ -86,6 +125,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadAllSourcesAutomatically() {
+        // Ekran döndürüldüyse listeyi yeniden indirmeden bellekten göster
+        if (ChannelCache.isComplete()) {
+            liveChannels = ChannelCache.live.orEmpty()
+            vodChannels = ChannelCache.vod.orEmpty()
+            customChannels = ChannelCache.custom.orEmpty()
+            activeSection = if (liveChannels.isNotEmpty()) SectionType.LIVE_TV else SectionType.MOVIES_SERIES
+            refreshCategoriesAndGrid()
+            focusFirstChannelOnce()
+            return
+        }
+
         binding.progressBar.visibility = View.VISIBLE
         binding.tvStatus.text = "Yayınlar yükleniyor..."
 
@@ -98,9 +148,12 @@ class MainActivity : AppCompatActivity() {
             vodChannels = vodDeferred.await()
             customChannels = customDeferred.await()
 
+            ChannelCache.live = liveChannels
+            ChannelCache.vod = vodChannels
+            ChannelCache.custom = customChannels
+
             binding.progressBar.visibility = View.GONE
             activeSection = if (liveChannels.isNotEmpty()) SectionType.LIVE_TV else SectionType.MOVIES_SERIES
-            selectedCategory = "Tümü"
             refreshCategoriesAndGrid()
             focusFirstChannelOnce()
         }
@@ -110,6 +163,8 @@ class MainActivity : AppCompatActivity() {
     private fun focusFirstChannelOnce() {
         if (initialFocusDone) return
         initialFocusDone = true
+        // Dokunmatik telefonda ilk kanalı seçili göstermeye gerek yok
+        if (!isTelevisionDevice()) return
         binding.rvChannels.postDelayed({
             binding.rvChannels.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
         }, 250L)
@@ -179,6 +234,7 @@ class MainActivity : AppCompatActivity() {
                 lifecycleScope.launch {
                     binding.progressBar.visibility = View.VISIBLE
                     customChannels = StreamRepository.fetchCustomSources(storage.getCustomSources())
+                    ChannelCache.custom = customChannels
                     binding.progressBar.visibility = View.GONE
                     selectedCategory = "Tümü"
                     refreshCategoriesAndGrid()

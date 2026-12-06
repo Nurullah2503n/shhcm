@@ -9,3 +9,8 @@
 * Yayın izlerken ekran uyku moduna geçmez (FLAG_KEEP_SCREEN_ON + WAKE_LOCK).
 * Tam ekran (sistem çubukları gizli) oynatıcı; uygulamaya dönünce yayın kaldığı yerden devam eder.
 * .gitignore eklendi.
+* Yön desteği: uygulama artık dikey ve yatay çalışır (sistem döndürme ayarını izler). Dikeyde kategoriler
+  üstte yatay şerit, kanallar 2+ sütun (layout-port). Sütun sayısı ekran genişliğine göre otomatik.
+* Ekran döndürülünce kanal listesi yeniden indirilmez (ChannelCache), seçili kategori korunur.
+* M3U8 ekle penceresi küçük ekranlarda kaydırılabilir.
+* Manifest: dikey/yatay ekran zorunluluğu kaldırıldı (screen.portrait / screen.landscape required=false).

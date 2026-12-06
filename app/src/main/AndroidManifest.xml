@@ -11,6 +11,12 @@
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />
+    <uses-feature
+        android:name="android.hardware.screen.portrait"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.screen.landscape"
+        android:required="false" />
 
     <application
         android:allowBackup="true"
@@ -25,7 +31,6 @@
         <activity
             android:name=".ui.IntroActivity"
             android:exported="true"
-            android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.SerkanHocamTV.Fullscreen">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -36,15 +41,13 @@
 
         <activity
             android:name=".ui.MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false"
-            android:screenOrientation="sensorLandscape" />
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ui.PlayerActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="false"
-            android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.SerkanHocamTV.Fullscreen" />
     </application>
 
