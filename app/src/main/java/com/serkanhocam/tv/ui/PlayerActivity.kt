@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.WebResourceRequest
@@ -152,6 +153,19 @@ class PlayerActivity : AppCompatActivity() {
                 if (visibility == View.VISIBLE) showTopBar() else hideTopBar()
             }
         )
+        // Fare/air-mouse ile player üzerine gelince üst çubuk görünür; dokunmada
+        // kısa süre belirir ve kendi kendine kaybolur. Sürekli ekranda kalmaz.
+        binding.playerView.setOnHoverListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> showTopBar()
+                MotionEvent.ACTION_HOVER_EXIT -> hideTopBar()
+            }
+            false
+        }
+        binding.playerView.setOnTouchListener { _, event ->
+            if (event.action == MotionEvent.ACTION_DOWN) showTopBar()
+            false
+        }
 
         if (rawUrl.isBlank()) {
             Toast.makeText(this, "Yayın adresi bulunamadı.", Toast.LENGTH_SHORT).show()
@@ -516,7 +530,7 @@ class PlayerActivity : AppCompatActivity() {
                     Player.STATE_READY -> {
                         binding.playerLoading.visibility = View.GONE
                         binding.tvResolvingHint.visibility = View.GONE
-                        if (binding.playerTopBar.visibility == View.VISIBLE) showTopBar()
+                        hideTopBar()
                         mainHandler.removeCallbacks(stallRunnable)
                         retryCount = 0
                         stallRetries = 0
@@ -749,6 +763,7 @@ class PlayerActivity : AppCompatActivity() {
         if (!isRemoteKey) return super.dispatchKeyEvent(event)
 
         if (event.action == KeyEvent.ACTION_DOWN) {
+            if (code != KeyEvent.KEYCODE_BACK && code != KeyEvent.KEYCODE_ESCAPE) showTopBar()
             handleRemoteKey(code, event.repeatCount)
         }
         return true

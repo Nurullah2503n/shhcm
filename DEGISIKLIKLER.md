@@ -21,3 +21,9 @@
 * M3U8 Ekle penceresine "Sıfırla" düğmesi: sadece eklenenleri sil / hepsini sil (otomatik + eklenen) /
   varsayılana dön. Hepsini sil seçilirse otomatik yayınlar kapanır, sadece eklediğiniz listeler görünür.
 * Oynatıcıda üstteki Geri/başlık çubuğu yayın başlayınca kaybolur; ekrana dokununca, kumandada OK/sarma/kanal geçişinde 4 sn görünüp tekrar gizlenir.
+
+## 6 Aralık 2026 – Player üst çubuğu ve giriş animasyonu
+- Player açılışında üstteki GERİ/kanal başlığı çubuğu artık gizli başlar; ekranda sabit kalmaz.
+- Fare/air-mouse player üzerine geldiğinde çubuk görünür, imleç ayrıldığında gizlenir. Dokunma ve kumanda etkileşimlerinde kısa süreli görünür ve otomatik kaybolur.
+- Giriş videosuna yumuşak yakınlaşma ve görünürlük animasyonu eklendi.
+- Mevcut giriş videosunun sesi korunarak ayrıca kısa sinematik whoosh/çan efekt sesi eklendi.
