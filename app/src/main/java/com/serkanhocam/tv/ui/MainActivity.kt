@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.EditText
@@ -17,6 +18,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.serkanhocam.tv.R
 import com.serkanhocam.tv.databinding.ActivityMainBinding
 import com.serkanhocam.tv.model.ChannelItem
+import com.serkanhocam.tv.model.PlaybackQueue
 import com.serkanhocam.tv.model.SectionType
 import com.serkanhocam.tv.network.StreamRepository
 import com.serkanhocam.tv.storage.PlaylistStorage
@@ -35,6 +37,8 @@ class MainActivity : AppCompatActivity() {
     private var activeSection: SectionType = SectionType.LIVE_TV
     private var selectedCategory: String = "Tümü"
     private var searchQuery: String = ""
+    private var displayedChannels: List<ChannelItem> = emptyList()
+    private var initialFocusDone = false
 
     private lateinit var categoryAdapter: CategoryAdapter
     private lateinit var channelAdapter: ChannelAdapter
@@ -98,7 +102,17 @@ class MainActivity : AppCompatActivity() {
             activeSection = if (liveChannels.isNotEmpty()) SectionType.LIVE_TV else SectionType.MOVIES_SERIES
             selectedCategory = "Tümü"
             refreshCategoriesAndGrid()
+            focusFirstChannelOnce()
         }
+    }
+
+    /** Kumanda ile açılışta imleç doğrudan ilk kanalda başlasın. */
+    private fun focusFirstChannelOnce() {
+        if (initialFocusDone) return
+        initialFocusDone = true
+        binding.rvChannels.postDelayed({
+            binding.rvChannels.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+        }, 250L)
     }
 
     private fun getCombinedList(): List<ChannelItem> {
@@ -134,15 +148,9 @@ class MainActivity : AppCompatActivity() {
             matchesCat && matchesSearch
         }
 
+        displayedChannels = filtered
         channelAdapter.submitList(filtered)
         binding.tvStatus.text = "Yayınlar (${filtered.size})"
-        if (filtered.isNotEmpty()) {
-            binding.rvChannels.post {
-                if (!binding.rvChannels.hasFocus()) {
-                    binding.rvChannels.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
-                }
-            }
-        }
     }
 
     private fun showAddUrlDialog() {
@@ -181,6 +189,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openPlayer(channel: ChannelItem) {
+        // Kumanda ile kanal geçişi için o an listelenen kanalları oynatıcıya ver
+        val position = displayedChannels.indexOfFirst {
+            it.id == channel.id && it.streamUrl == channel.streamUrl
+        }
+        if (position >= 0) {
+            PlaybackQueue.set(displayedChannels, position)
+        } else {
+            PlaybackQueue.set(listOf(channel), 0)
+        }
+
         val intent = Intent(this, PlayerActivity::class.java).apply {
             putExtra(PlayerActivity.EXTRA_TITLE, channel.title)
             putExtra(PlayerActivity.EXTRA_URL, channel.streamUrl)
@@ -188,22 +206,16 @@ class MainActivity : AppCompatActivity() {
             putExtra(PlayerActivity.EXTRA_REFERER, channel.referer)
             putExtra(PlayerActivity.EXTRA_USER_AGENT, channel.userAgent)
             putExtra(PlayerActivity.EXTRA_WEB_RESOLVE, channel.requiresWebResolve)
-            val visibleChannels = channelAdapter.currentItems()
-            putStringArrayListExtra(PlayerActivity.EXTRA_CHANNEL_TITLES,
-                ArrayList(visibleChannels.map { it.title }))
-            putStringArrayListExtra(PlayerActivity.EXTRA_CHANNEL_URLS,
-                ArrayList(visibleChannels.map { it.streamUrl }))
-            putStringArrayListExtra(PlayerActivity.EXTRA_CHANNEL_CATEGORIES,
-                ArrayList(visibleChannels.map { it.category }))
-            putStringArrayListExtra(PlayerActivity.EXTRA_CHANNEL_REFERERS,
-                ArrayList(visibleChannels.map { it.referer.orEmpty() }))
-            putStringArrayListExtra(PlayerActivity.EXTRA_CHANNEL_USER_AGENTS,
-                ArrayList(visibleChannels.map { it.userAgent.orEmpty() }))
-            putExtra(PlayerActivity.EXTRA_CHANNEL_WEB_RESOLVE,
-                visibleChannels.map { it.requiresWebResolve }.toBooleanArray())
-            putExtra(PlayerActivity.EXTRA_CHANNEL_INDEX, channelAdapter.indexOf(channel).coerceAtLeast(0))
-            putExtra(PlayerActivity.EXTRA_IS_VOD, activeSection == SectionType.MOVIES_SERIES)
         }
         startActivity(intent)
+    }
+
+    // Kumanda: MENU tuşu = M3U8 ekle penceresi
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_MENU) {
+            showAddUrlDialog()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 }

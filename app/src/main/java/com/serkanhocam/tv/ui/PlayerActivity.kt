@@ -6,14 +6,20 @@ import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import java.util.Locale
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -25,13 +31,17 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.serkanhocam.tv.databinding.ActivityPlayerBinding
+import com.serkanhocam.tv.model.PlaybackQueue
+import com.serkanhocam.tv.model.SectionType
 import com.serkanhocam.tv.network.StreamRepository
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.serkanhocam.tv.model.ChannelItem
+import okhttp3.Call
 import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import org.jsoup.Jsoup
 
 @OptIn(UnstableApi::class)
@@ -44,15 +54,11 @@ class PlayerActivity : AppCompatActivity() {
         const val EXTRA_REFERER = "extra_referer"
         const val EXTRA_USER_AGENT = "extra_user_agent"
         const val EXTRA_WEB_RESOLVE = "extra_web_resolve"
-        const val EXTRA_CHANNEL_TITLES = "extra_channel_titles"
-        const val EXTRA_CHANNEL_URLS = "extra_channel_urls"
-        const val EXTRA_CHANNEL_CATEGORIES = "extra_channel_categories"
-        const val EXTRA_CHANNEL_REFERERS = "extra_channel_referers"
-        const val EXTRA_CHANNEL_USER_AGENTS = "extra_channel_user_agents"
-        const val EXTRA_CHANNEL_WEB_RESOLVE = "extra_channel_web_resolve"
-        const val EXTRA_CHANNEL_INDEX = "extra_channel_index"
-        const val EXTRA_IS_VOD = "extra_is_vod"
-        private const val SEEK_INCREMENT_MS = 10_000L
+
+        private const val MAX_RETRIES = 3
+        private const val SWITCH_DEBOUNCE_MS = 400L      // hızlı kanal geçişinde sadece son kanal açılır
+        private const val STALL_TIMEOUT_MS = 20_000L     // bu süre takılırsa yayın yeniden bağlanır
+        private const val BANNER_VISIBLE_MS = 3_500L
     }
 
     private lateinit var binding: ActivityPlayerBinding
@@ -62,127 +68,151 @@ class PlayerActivity : AppCompatActivity() {
     private var webTimeoutRunnable: Runnable? = null
     private var playerInitialized = false
     private var resolveJob: Job? = null
-    private var channelTitles: ArrayList<String> = arrayListOf()
-    private var channelUrls: ArrayList<String> = arrayListOf()
-    private var channelCategories: ArrayList<String> = arrayListOf()
-    private var channelReferers: ArrayList<String> = arrayListOf()
-    private var channelUserAgents: ArrayList<String> = arrayListOf()
-    private var channelWebResolve: BooleanArray = booleanArrayOf()
-    private var currentChannelIndex: Int = 0
-    private var isVodContent: Boolean = false
+    private var playbackToken = 0
+    @Volatile private var currentPeekCall: Call? = null
+
+    // Donma / kopma önlemleri
+    private var retryCount = 0
+    private var stallRetries = 0
+    private var mimeFallbackStep = 0
+    private val retryRunnable = Runnable {
+        player?.let {
+            it.prepare()
+            it.play()
+        }
+    }
+    private val stallRunnable = Runnable { onStallDetected() }
+
+    // Kanal geçişi (debounce) ve kanal adı bandı
+    private var pendingItem: ChannelItem? = null
+    private val pendingSwitchRunnable = Runnable {
+        val item = pendingItem
+        pendingItem = null
+        if (item != null) playQueueItem(item)
+    }
+    private val bannerHideRunnable = Runnable { binding.channelBanner.visibility = View.GONE }
+
+    // Kumanda: ekran üstü bilgi (OSD) ve rakamla kanal seçimi
+    private val osdHideRunnable = Runnable { binding.tvOsd.visibility = View.GONE }
+    private var numberBuffer = ""
+    private val numberCommitRunnable = Runnable { commitNumberEntry() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        channelTitles = intent.getStringArrayListExtra(EXTRA_CHANNEL_TITLES) ?: arrayListOf()
-        channelUrls = intent.getStringArrayListExtra(EXTRA_CHANNEL_URLS) ?: arrayListOf()
-        channelCategories = intent.getStringArrayListExtra(EXTRA_CHANNEL_CATEGORIES) ?: arrayListOf()
-        channelReferers = intent.getStringArrayListExtra(EXTRA_CHANNEL_REFERERS) ?: arrayListOf()
-        channelUserAgents = intent.getStringArrayListExtra(EXTRA_CHANNEL_USER_AGENTS) ?: arrayListOf()
-        channelWebResolve = intent.getBooleanArrayExtra(EXTRA_CHANNEL_WEB_RESOLVE) ?: booleanArrayOf()
-        currentChannelIndex = intent.getIntExtra(EXTRA_CHANNEL_INDEX, 0).coerceAtLeast(0)
-        isVodContent = intent.getBooleanExtra(EXTRA_IS_VOD, false)
+        // Yayın izlerken ekran uyku moduna / ekran koruyucuya geçmesin
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        binding.root.keepScreenOn = true
+        enterImmersiveMode()
 
-        binding.playerView.setOnClickListener { binding.playerView.showController() }
-        startSelectedChannel()
-    }
+        val title = intent.getStringExtra(EXTRA_TITLE) ?: "Serkan Hocam TV"
+        val rawUrl = intent.getStringExtra(EXTRA_URL).orEmpty()
+        val category = intent.getStringExtra(EXTRA_CATEGORY) ?: "Canlı Yayın"
+        val referer = intent.getStringExtra(EXTRA_REFERER)
+        val userAgent = intent.getStringExtra(EXTRA_USER_AGENT) ?: StreamRepository.DEFAULT_USER_AGENT
 
-    private fun startSelectedChannel() {
-        resolveJob?.cancel()
-        cleanupWebView()
-        playerInitialized = false
-        player?.release()
-        player = null
-        binding.playerView.player = null
-
-        val fromList = channelUrls.isNotEmpty() && currentChannelIndex in channelUrls.indices
-        val title = if (fromList) channelTitles.getOrNull(currentChannelIndex).orEmpty()
-            else intent.getStringExtra(EXTRA_TITLE) ?: "Serkan Hocam TV"
-        val rawUrl = if (fromList) channelUrls[currentChannelIndex]
-            else intent.getStringExtra(EXTRA_URL).orEmpty()
-        val category = if (fromList) channelCategories.getOrNull(currentChannelIndex).orEmpty()
-            else intent.getStringExtra(EXTRA_CATEGORY) ?: "Canlı Yayın"
-        val referer = if (fromList) channelReferers.getOrNull(currentChannelIndex)?.ifBlank { null }
-            else intent.getStringExtra(EXTRA_REFERER)
-        val userAgent = if (fromList) channelUserAgents.getOrNull(currentChannelIndex)?.ifBlank { null }
-            else intent.getStringExtra(EXTRA_USER_AGENT)
-        val effectiveUserAgent = userAgent ?: StreamRepository.DEFAULT_USER_AGENT
+        binding.btnBackPlayer.setOnClickListener { finish() }
 
         if (rawUrl.isBlank()) {
             Toast.makeText(this, "Yayın adresi bulunamadı.", Toast.LENGTH_SHORT).show()
+            finish()
             return
         }
+
+        // Liste bu yayınla eşleşmiyorsa (tek yayın) kanal geçişi kapalı kalsın
+        if (PlaybackQueue.current()?.streamUrl != rawUrl) {
+            PlaybackQueue.clear()
+        }
+
+        startPlayback(title, rawUrl, category, referer, userAgent)
+        PlaybackQueue.current()?.let { showChannelBanner(it) }
+    }
+
+    private fun enterImmersiveMode() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, binding.root).let { controller ->
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    /** Yeni bir yayını baştan çözümleyip oynatır; kanal geçişlerinde de bunu kullanır. */
+    private fun startPlayback(
+        title: String,
+        rawUrl: String,
+        category: String,
+        referer: String?,
+        userAgent: String
+    ) {
+        val token = ++playbackToken
+        currentPeekCall?.cancel()
+        mainHandler.removeCallbacks(retryRunnable)
+        mainHandler.removeCallbacks(stallRunnable)
+        retryCount = 0
+        stallRetries = 0
+        mimeFallbackStep = 0
+        resolveJob?.cancel()
+        cleanupWebView()
+        player?.release()
+        player = null
+        binding.playerView.player = null
+        playerInitialized = false
+
+        binding.tvPlayerTitle.text = "$title  •  $category"
 
         resolveJob = lifecycleScope.launch {
             binding.playerLoading.visibility = View.VISIBLE
             binding.tvResolvingHint.text = "Yayın türü ve akış adresi kontrol ediliyor..."
             binding.tvResolvingHint.visibility = View.VISIBLE
-            try {
-                val resolved = resolveStreamUrl(rawUrl, referer, effectiveUserAgent)
-                if (isFinishing || isDestroyed) return@launch
-                when (resolved.status) {
-                    ResolveStatus.READY -> initializeExoPlayer(
+
+            val resolved = resolveStreamUrl(rawUrl, referer, userAgent)
+            when (resolved.status) {
+                ResolveStatus.READY -> {
+                    initializeExoPlayer(
                         streamUrl = resolved.url,
                         mimeType = resolved.mimeType,
                         referer = resolved.referer,
-                        userAgent = effectiveUserAgent
+                        userAgent = userAgent
                     )
-                    ResolveStatus.NEEDS_WEBVIEW -> {
-                        binding.tvResolvingHint.text = "Embed/JS oynatıcıdan yayın yakalanıyor..."
-                        interceptStreamWithWebView(
-                            pageUrl = resolved.url,
-                            referer = resolved.referer,
-                            userAgent = effectiveUserAgent,
-                            onStreamFound = { interceptedUrl ->
-                                if (!isFinishing && !isDestroyed) {
-                                    initializeExoPlayer(
-                                        streamUrl = interceptedUrl,
-                                        mimeType = detectMimeType(interceptedUrl, ""),
-                                        referer = resolved.url,
-                                        userAgent = effectiveUserAgent
-                                    )
-                                }
-                            },
-                            onNotFound = {
-                                if (!isFinishing && !isDestroyed) {
-                                    binding.playerLoading.visibility = View.GONE
-                                    Toast.makeText(
-                                        this@PlayerActivity,
-                                        "Bağlantı video değil, web sayfası döndürüyor ve akış bulunamadı.",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            }
-                        )
-                    }
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                if (!isFinishing && !isDestroyed) {
-                    binding.playerLoading.visibility = View.GONE
-                    binding.tvResolvingHint.visibility = View.GONE
-                    Toast.makeText(
-                        this@PlayerActivity,
-                        "Yayın açılırken hata oluştu: ${error.localizedMessage ?: error.javaClass.simpleName}",
-                        Toast.LENGTH_LONG
-                    ).show()
+                ResolveStatus.NEEDS_WEBVIEW -> {
+                    binding.tvResolvingHint.text = "Embed/JS oynatıcıdan yayın yakalanıyor..."
+                    interceptStreamWithWebView(
+                        pageUrl = resolved.url,
+                        referer = resolved.referer,
+                        userAgent = userAgent,
+                        onStreamFound = { interceptedUrl ->
+                            // Kullanıcı bu arada başka kanala geçtiyse eski yayını açma
+                            if (token == playbackToken) {
+                                val mime = detectMimeType(interceptedUrl, "")
+                                initializeExoPlayer(
+                                    streamUrl = interceptedUrl,
+                                    mimeType = mime,
+                                    referer = resolved.url,
+                                    userAgent = userAgent
+                                )
+                            }
+                        },
+                        onNotFound = {
+                            if (!isFinishing && !isDestroyed) {
+                                binding.playerLoading.visibility = View.GONE
+                                binding.tvResolvingHint.visibility = View.GONE
+                                Toast.makeText(
+                                    this@PlayerActivity,
+                                    "Bağlantı video değil, web sayfası döndürüyor ve akış bulunamadı.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                // Kanal listesi varsa kullanıcı başka kanala geçebilsin
+                                if (!PlaybackQueue.hasMultiple()) finish()
+                            }
+                        }
+                    )
                 }
             }
         }
-    }
-
-    private fun changeChannel(step: Int) {
-        if (isVodContent || channelUrls.isEmpty()) return
-        val next = currentChannelIndex + step
-        if (next !in channelUrls.indices) {
-            Toast.makeText(this, if (step > 0) "Son kanal" else "İlk kanal", Toast.LENGTH_SHORT).show()
-            return
-        }
-        currentChannelIndex = next
-        startSelectedChannel()
     }
 
     private enum class ResolveStatus {
@@ -265,7 +295,15 @@ class PlayerActivity : AppCompatActivity() {
                 .header("Referer", currentRef)
                 .header("Accept", "*/*")
                 .build()
-            StreamRepository.okHttpClient.newCall(req).execute().use { resp ->
+            // Yanıt vermeyen sunucu kanal geçişini dondurmasın: kısa zaman aşımı
+            val client = StreamRepository.okHttpClient.newBuilder()
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(8, TimeUnit.SECONDS)
+                .callTimeout(10, TimeUnit.SECONDS)
+                .build()
+            val call = client.newCall(req)
+            currentPeekCall = call
+            call.execute().use { resp ->
                 val finalUrl = resp.request.url.toString()
                 val peek = resp.body?.source()?.let { src ->
                     src.request(65536L)
@@ -391,147 +429,350 @@ class PlayerActivity : AppCompatActivity() {
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 50_000, 2_500, 5_000)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        try {
-            require(streamUrl.startsWith("http://", true) || streamUrl.startsWith("https://", true) ||
-                streamUrl.startsWith("rtsp://", true)) { "Desteklenmeyen yayın adresi" }
-            val exoPlayer = ExoPlayer.Builder(this)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-                .setLoadControl(loadControl)
-                .build()
+        val exoPlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setLoadControl(loadControl)
+            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
 
-            player = exoPlayer
-            binding.playerView.player = exoPlayer
+        player = exoPlayer
+        binding.playerView.player = exoPlayer
 
-            val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(streamUrl))
-            if (!mimeType.isNullOrBlank()) mediaItemBuilder.setMimeType(mimeType)
+        val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(streamUrl))
+        if (!mimeType.isNullOrBlank()) {
+            mediaItemBuilder.setMimeType(mimeType)
+        }
 
-            exoPlayer.setMediaItem(mediaItemBuilder.build())
-            exoPlayer.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-            exoPlayer.playWhenReady = true
+        exoPlayer.setMediaItem(mediaItemBuilder.build())
+        exoPlayer.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+        exoPlayer.playWhenReady = true
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
                         binding.playerLoading.visibility = View.VISIBLE
+                        mainHandler.removeCallbacks(stallRunnable)
+                        mainHandler.postDelayed(stallRunnable, STALL_TIMEOUT_MS)
                     }
                     Player.STATE_READY -> {
                         binding.playerLoading.visibility = View.GONE
                         binding.tvResolvingHint.visibility = View.GONE
+                        mainHandler.removeCallbacks(stallRunnable)
+                        retryCount = 0
+                        stallRetries = 0
                     }
                     Player.STATE_ENDED -> {
                         binding.playerLoading.visibility = View.GONE
+                        mainHandler.removeCallbacks(stallRunnable)
                     }
                     else -> Unit
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                binding.playerLoading.visibility = View.GONE
-                binding.tvResolvingHint.visibility = View.GONE
-                Toast.makeText(
-                    this@PlayerActivity,
-                    "Yayın açılamadı (${error.errorCodeName}).",
-                    Toast.LENGTH_LONG
-                ).show()
+                mainHandler.removeCallbacks(stallRunnable)
+                handlePlayerError(error)
             }
         })
 
-            exoPlayer.prepare()
-        } catch (error: Exception) {
-            player?.release()
-            player = null
-            binding.playerView.player = null
-            binding.playerLoading.visibility = View.GONE
-            binding.tvResolvingHint.visibility = View.GONE
-            Toast.makeText(
-                this,
-                "Oynatıcı başlatılamadı: ${error.localizedMessage ?: error.javaClass.simpleName}",
-                Toast.LENGTH_LONG
-            ).show()
+        exoPlayer.prepare()
+    }
+
+    private fun isRetryableError(error: PlaybackException): Boolean {
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            PlaybackException.ERROR_CODE_TIMEOUT -> true
+            else -> false
         }
     }
 
-    private fun seekVodBy(deltaMs: Long) {
-        val activePlayer = player ?: return
-        val target = (activePlayer.currentPosition + deltaMs).coerceAtLeast(0L)
-        val duration = activePlayer.duration
-        activePlayer.seekTo(if (duration != C.TIME_UNSET && duration >= 0L) target.coerceAtMost(duration) else target)
-    }
+    private fun handlePlayerError(error: PlaybackException) {
+        val p = player ?: return
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            if (!isVodContent) {
-                when (event.keyCode) {
-                    KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_UP -> {
-                        changeChannel(-1)
-                        return true
-                    }
-                    KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        changeChannel(1)
-                        return true
-                    }
-                }
-            } else {
-                when (event.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                        seekVodBy(-SEEK_INCREMENT_MS)
-                        binding.playerView.showController()
-                        return true
-                    }
-                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                        seekVodBy(SEEK_INCREMENT_MS)
-                        binding.playerView.showController()
-                        return true
-                    }
-                }
+        // Canlı yayında geride kalma: canlı noktaya dön
+        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+            p.seekToDefaultPosition()
+            p.prepare()
+            p.play()
+            return
+        }
+
+        // Uzantısız adreslerde format tanınmadı: önce HLS, sonra DASH olarak dene
+        if (error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
+            mimeFallbackStep < 2
+        ) {
+            val mime = if (mimeFallbackStep == 0) MimeTypes.APPLICATION_M3U8 else MimeTypes.APPLICATION_MPD
+            mimeFallbackStep++
+            val current = p.currentMediaItem
+            if (current != null) {
+                p.setMediaItem(current.buildUpon().setMimeType(mime).build())
+                p.prepare()
+                p.play()
+                return
             }
         }
-        return super.dispatchKeyEvent(event)
-    }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
-            finish()
-            return true
+        // Geçici ağ kopmalarında otomatik yeniden bağlan
+        if (isRetryableError(error) && retryCount < MAX_RETRIES) {
+            retryCount++
+            binding.playerLoading.visibility = View.VISIBLE
+            showOsd("Bağlantı koptu, yeniden deneniyor ($retryCount/$MAX_RETRIES)...", 2_500L)
+            mainHandler.removeCallbacks(retryRunnable)
+            mainHandler.postDelayed(retryRunnable, 1_500L * retryCount)
+            return
         }
 
-        // Live TV: only channel keys / vertical D-pad change channels.
-        // VOD: horizontal D-pad and media seek keys only move the playhead.
-        if (!isVodContent) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_DPAD_UP -> {
-                    changeChannel(-1)
-                    return true
-                }
-                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    changeChannel(1)
-                    return true
-                }
-            }
+        binding.playerLoading.visibility = View.GONE
+        binding.tvResolvingHint.visibility = View.GONE
+        Toast.makeText(
+            this,
+            "Yayın açılamadı (${error.errorCodeName}). Başka bir kanala geçebilirsiniz.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    /** Yayın uzun süre tamponda takılırsa donma yerine yeniden bağlan. */
+    private fun onStallDetected() {
+        val p = player ?: return
+        if (p.playbackState != Player.STATE_BUFFERING) return
+        if (stallRetries < 2) {
+            stallRetries++
+            showOsd("Yayın takıldı, yeniden bağlanılıyor...", 2_500L)
+            p.stop()
+            p.prepare()
+            p.play()
         } else {
-            when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                    seekVodBy(-SEEK_INCREMENT_MS)
-                    binding.playerView.showController()
-                    return true
+            showOsd("Yayın yanıt vermiyor. Başka bir kanalı deneyin.", 3_500L)
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Kumanda desteği (Android TV box / Smart TV)
+    //
+    //  Canlı yayın : Yukarı / CH+ = sonraki kanal, Aşağı / CH- = önceki kanal,
+    //                rakam tuşları = kanal numarası, Sol/Sağ = sarma YOK
+    //  Film / VOD  : Sol/Sağ (veya ⏪ ⏩) = 10 sn geri/ileri (basılı tutunca hızlanır),
+    //                Yukarı/Aşağı = sadece kontrolleri gösterir (kanal DEĞİŞMEZ),
+    //                CH+ / CH- / ⏭ ⏮ = sonraki / önceki içerik
+    //  Ortak       : OK / Play-Pause = durdur-oynat, Geri = çıkış
+    // ---------------------------------------------------------------------
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        val isRemoteKey = when (code) {
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_MEDIA_STOP,
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_SPACE,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
+            KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN,
+            KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND,
+            KeyEvent.KEYCODE_MEDIA_STEP_FORWARD, KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD,
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9,
+            in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> true
+            else -> false
+        }
+        if (!isRemoteKey) return super.dispatchKeyEvent(event)
+
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            handleRemoteKey(code, event.repeatCount)
+        }
+        return true
+    }
+
+    private fun handleRemoteKey(code: Int, repeat: Int) {
+        val vod = isVodMode()
+        when (code) {
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE, KeyEvent.KEYCODE_MEDIA_STOP -> {
+                if (repeat == 0) finish()
+            }
+
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                if (repeat == 0) togglePlayPause()
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> player?.play()
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> player?.pause()
+
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (vod) binding.playerView.showController()
+                else if (repeat == 0) switchChannel(next = true)
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (vod) binding.playerView.showController()
+                else if (repeat == 0) switchChannel(next = false)
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (vod) seekBy(+1, repeat) else if (repeat == 0) showChannelInfo()
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (vod) seekBy(-1, repeat) else if (repeat == 0) showChannelInfo()
+            }
+
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                if (repeat == 0) switchChannel(next = true)
+            }
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                if (repeat == 0) switchChannel(next = false)
+            }
+
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_STEP_FORWARD -> {
+                if (vod) seekBy(+1, repeat) else if (repeat == 0) showOsd("Canlı yayında sarma yok")
+            }
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_STEP_BACKWARD -> {
+                if (vod) seekBy(-1, repeat) else if (repeat == 0) showOsd("Canlı yayında sarma yok")
+            }
+
+            else -> {
+                val digit = when (code) {
+                    in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> code - KeyEvent.KEYCODE_0
+                    in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> code - KeyEvent.KEYCODE_NUMPAD_0
+                    else -> -1
                 }
-                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                    seekVodBy(SEEK_INCREMENT_MS)
-                    binding.playerView.showController()
-                    return true
-                }
+                if (digit >= 0 && repeat == 0) appendNumberDigit(digit)
             }
         }
+    }
 
-        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
-            player?.let { p -> if (p.isPlaying) p.pause() else p.play() }
-            binding.playerView.showController()
-            return true
+    /**
+     * Film / dizi gibi sarılabilir içerikte true döner. Canlı yayında false döner;
+     * böylece ileri-geri sarma ile kanal geçişi birbirine karışmaz.
+     */
+    private fun isVodMode(): Boolean {
+        if (PlaybackQueue.current()?.section == SectionType.MOVIES_SERIES) return true
+        val p = player ?: return false
+        return p.playbackState != Player.STATE_IDLE &&
+            !p.isCurrentMediaItemLive &&
+            p.isCurrentMediaItemSeekable &&
+            p.duration != C.TIME_UNSET &&
+            p.duration > 0
+    }
+
+    private fun togglePlayPause() {
+        player?.let { p ->
+            if (p.isPlaying) p.pause() else p.play()
         }
-        return super.onKeyDown(keyCode, event)
+        binding.playerView.showController()
+    }
+
+    private fun seekBy(direction: Int, repeat: Int) {
+        val p = player ?: return
+        if (!p.isCurrentMediaItemSeekable) {
+            if (repeat == 0) showOsd("Bu içerikte sarma desteklenmiyor")
+            return
+        }
+        // Tuşa basılı tutuldukça adım büyür: 10 sn → 30 sn → 60 sn
+        val stepMs = when {
+            repeat < 3 -> 10_000L
+            repeat < 12 -> 30_000L
+            else -> 60_000L
+        }
+        val duration = p.duration
+        var target = p.currentPosition + direction * stepMs
+        target = target.coerceAtLeast(0L)
+        if (duration != C.TIME_UNSET && duration > 0) {
+            target = target.coerceAtMost((duration - 1_000L).coerceAtLeast(0L))
+        }
+        p.seekTo(target)
+        val arrow = if (direction > 0) "⏩ +" else "⏪ -"
+        showOsd("$arrow${stepMs / 1000} sn    ${formatTime(target)} / ${formatTime(duration)}")
+        binding.playerView.showController()
+    }
+
+    private fun switchChannel(next: Boolean) {
+        val item = (if (next) PlaybackQueue.next() else PlaybackQueue.previous())
+        if (item == null) {
+            showOsd("Başka kanal yok")
+            return
+        }
+        // Kanal adı hemen görünür; yayın, tuşa basmayı bıraktıktan kısa süre sonra açılır
+        showChannelBanner(item)
+        binding.tvPlayerTitle.text = "${item.title}  •  ${item.category}"
+        binding.playerLoading.visibility = View.VISIBLE
+        pendingItem = item
+        mainHandler.removeCallbacks(pendingSwitchRunnable)
+        mainHandler.postDelayed(pendingSwitchRunnable, SWITCH_DEBOUNCE_MS)
+    }
+
+    private fun playQueueItem(item: ChannelItem) {
+        showChannelBanner(item)
+        startPlayback(
+            title = item.title,
+            rawUrl = item.streamUrl,
+            category = item.category,
+            referer = item.referer,
+            userAgent = item.userAgent ?: StreamRepository.DEFAULT_USER_AGENT
+        )
+    }
+
+    /** Ekranın solunda büyük, okunaklı kanal numarası ve adı bandı. */
+    private fun showChannelBanner(item: ChannelItem) {
+        val position = PlaybackQueue.index + 1
+        val total = PlaybackQueue.items.size
+        binding.tvBannerNumber.text = if (position > 0) position.toString() else ""
+        binding.tvBannerName.text = item.title
+        binding.tvBannerCategory.text =
+            if (total > 1) "${item.category}   •   $position / $total" else item.category
+        binding.channelBanner.visibility = View.VISIBLE
+        mainHandler.removeCallbacks(bannerHideRunnable)
+        mainHandler.postDelayed(bannerHideRunnable, BANNER_VISIBLE_MS)
+    }
+
+    private fun showChannelInfo() {
+        PlaybackQueue.current()?.let { showChannelBanner(it) }
+    }
+
+    private fun appendNumberDigit(digit: Int) {
+        if (!PlaybackQueue.hasMultiple()) return
+        numberBuffer = (numberBuffer + digit).takeLast(4)
+        showOsd("Kanal: $numberBuffer", 1_800L)
+        mainHandler.removeCallbacks(numberCommitRunnable)
+        mainHandler.postDelayed(numberCommitRunnable, 1_500L)
+    }
+
+    private fun commitNumberEntry() {
+        val number = numberBuffer.toIntOrNull()
+        numberBuffer = ""
+        if (number == null) return
+        val item = PlaybackQueue.jumpTo(number - 1)
+        if (item == null) {
+            showOsd("Kanal $number bulunamadı")
+        } else {
+            playQueueItem(item)
+        }
+    }
+
+    private fun showOsd(text: String, durationMs: Long = 2_000L) {
+        binding.tvOsd.text = text
+        binding.tvOsd.visibility = View.VISIBLE
+        mainHandler.removeCallbacks(osdHideRunnable)
+        mainHandler.postDelayed(osdHideRunnable, durationMs)
+    }
+
+    private fun formatTime(ms: Long): String {
+        if (ms == C.TIME_UNSET || ms < 0) return "--:--"
+        val totalSec = ms / 1000
+        val h = totalSec / 3600
+        val m = (totalSec % 3600) / 60
+        val sec = totalSec % 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, sec)
+        else String.format(Locale.US, "%02d:%02d", m, sec)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        player?.play()
     }
 
     override fun onStop() {
@@ -540,6 +781,13 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(osdHideRunnable)
+        mainHandler.removeCallbacks(numberCommitRunnable)
+        mainHandler.removeCallbacks(pendingSwitchRunnable)
+        mainHandler.removeCallbacks(bannerHideRunnable)
+        mainHandler.removeCallbacks(retryRunnable)
+        mainHandler.removeCallbacks(stallRunnable)
+        currentPeekCall?.cancel()
         resolveJob?.cancel()
         cleanupWebView()
         player?.release()
